@@ -3,6 +3,9 @@ package mercure
 import (
 	"context"
 	"net/http"
+	"net/url"
+
+	"golang.org/x/net/http/httpguts"
 )
 
 // requestOriginKey keys the per-request origin resolved by an embedding server.
@@ -28,16 +31,26 @@ func NewRequestOriginContext(ctx context.Context, scheme, host string) context.C
 }
 
 // requestOrigin returns the origin an embedding server resolved for r, falling
-// back to the request's own scheme and Host for standalone net/http use.
+// back to the request's own scheme and Host for standalone net/http use. The
+// host is empty, which every caller refuses, unless it is an ASCII URL
+// authority: the audience is derived from it, whatever the server validated.
 func (h *Hub) requestOrigin(r *http.Request) (scheme, host string) {
 	if o, ok := r.Context().Value(requestOriginKey{}).(RequestOrigin); ok {
-		return o.Scheme, o.Host
+		scheme, host = o.Scheme, o.Host
+	} else {
+		scheme, host = "http", r.Host
+		if r.TLS != nil {
+			scheme = schemeHTTPS
+		}
 	}
 
-	scheme = "http"
-	if r.TLS != nil {
-		scheme = schemeHTTPS
+	if !httpguts.ValidHostHeader(host) {
+		return scheme, ""
 	}
 
-	return scheme, r.Host
+	if u, err := url.Parse("//" + host); err != nil || u.Host != host {
+		return scheme, ""
+	}
+
+	return scheme, host
 }
