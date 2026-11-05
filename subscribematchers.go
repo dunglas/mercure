@@ -12,6 +12,8 @@ import (
 const (
 	maxMatcherCount  = 100
 	maxPatternLength = 4096
+	// Known matcher parameter names are a few bytes long.
+	maxMatcherParamLength = 64
 	// Bound total pattern compilation work before compiling any pattern.
 	maxRequestPatternWeight = 4 * maxURLPatternWeight
 	// Matching costs at most about 12 µs per URL Pattern byte per KiB of topic,
@@ -107,7 +109,7 @@ func (h *Hub) parseMatchers(query url.Values, deprecated bool) ([]TopicMatcher, 
 			// check is case-insensitive to catch typos of the case-sensitive
 			// names.
 			if len(key) >= len(paramMatch) && strings.EqualFold(key[:len(paramMatch)], paramMatch) {
-				return nil, fmt.Errorf("%w: %q", errUnknownMatcherParam, key)
+				return nil, quotedError(key, maxMatcherParamLength, errUnknownMatcherParam)
 			}
 
 			continue

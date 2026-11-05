@@ -106,6 +106,21 @@ func TestParseMatchersCaseSensitive(t *testing.T) {
 	}
 }
 
+// The parameter name comes from the client, and the error is written back to it.
+func TestParseMatchersUnknownParamErrorIsBounded(t *testing.T) {
+	t.Parallel()
+
+	h := createDummy(t)
+
+	_, err := h.parseMatchers(url.Values{"match" + strings.Repeat("\x01", 1<<20): {"x"}}, false)
+	require.ErrorIs(t, err, errUnknownMatcherParam)
+	assert.Equal(t, errUnknownMatcherParam.Error(), err.Error())
+
+	_, err = h.parseMatchers(url.Values{"matchRegexp": {"x"}}, false)
+	require.ErrorIs(t, err, errUnknownMatcherParam)
+	assert.Contains(t, err.Error(), `"matchRegexp"`)
+}
+
 // TestParseMatchersTopicRejectedInModernMode verifies the deprecated v8 "topic"
 // query parameter is rejected outside compatibility mode, with a migration
 // hint pointing at "match".

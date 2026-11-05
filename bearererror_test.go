@@ -1,6 +1,8 @@
 package mercure
 
 import (
+	"bytes"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -116,4 +118,30 @@ func TestBearerErrorInvalidRequestMalformedHeader(t *testing.T) {
 
 	require.Equal(t, http.StatusBadRequest, resp.StatusCode)
 	assert.Contains(t, resp.Header.Get("WWW-Authenticate"), `error="invalid_request"`)
+}
+
+// Refusal reasons quote request data read before any token is verified.
+func TestAuthErrorLogIsBounded(t *testing.T) {
+	t.Parallel()
+
+	var buf bytes.Buffer
+
+	hub := createDummy(t, WithLogger(slog.New(slog.NewJSONHandler(&buf, nil))))
+	buf.Reset()
+
+	req := httptest.NewRequest(http.MethodPost, defaultHubURL, nil)
+	req.Header.Set("Referer", "https://a:"+strings.Repeat("\xff", 3700))
+	req.AddCookie(&http.Cookie{Name: defaultCookieName, Value: "x"})
+
+	w := httptest.NewRecorder()
+	hub.PublishHandler(w, req)
+
+	resp := w.Result()
+	defer resp.Body.Close()
+
+	require.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+
+	logs := buf.String()
+	assert.Contains(t, logs, `"error":"unable to parse referer: `)
+	assert.Less(t, len(logs), 2*maxErrorReasonLength, logs)
 }

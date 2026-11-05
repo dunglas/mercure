@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -52,6 +53,34 @@ func TestPublishEmitsSpans(t *testing.T) {
 	}))
 
 	assert.Contains(t, endedSpanNames(sr), "mercure.publish")
+}
+
+// Refusal reasons quote request data read before any token is verified.
+func TestAuthErrorSpanIsBounded(t *testing.T) {
+	ctx, sr := spanRecorder(t)
+
+	hub := createDummy(t)
+
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, defaultHubURL, nil)
+	req.Header.Set("Referer", "https://a:"+strings.Repeat("\xff", 3700))
+	req.AddCookie(&http.Cookie{Name: defaultCookieName, Value: "x"})
+
+	w := httptest.NewRecorder()
+	hub.PublishHandler(w, req)
+	require.Equal(t, http.StatusUnauthorized, w.Code)
+
+	spans := sr.Ended()
+	require.Len(t, spans, 1)
+	assert.Contains(t, spans[0].Status().Description, "unable to parse referer: ")
+	assert.LessOrEqual(t, len(spans[0].Status().Description), maxErrorReasonLength+len("…"))
+
+	require.NotEmpty(t, spans[0].Events())
+
+	for _, e := range spans[0].Events() {
+		for _, a := range e.Attributes {
+			assert.LessOrEqual(t, len(a.Value.String()), maxErrorReasonLength+len("…"), a.Key)
+		}
+	}
 }
 
 func TestSubscribeEmitsSpan(t *testing.T) {

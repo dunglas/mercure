@@ -2,6 +2,7 @@ package mercure
 
 import (
 	"context"
+	"errors"
 
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
@@ -21,6 +22,16 @@ func startSpan(ctx context.Context, name string, opts ...trace.SpanStartOption) 
 
 // recordSpanError marks the span as errored.
 func recordSpanError(span trace.Span, err error) {
+	if !span.IsRecording() {
+		return
+	}
+
+	reason := err.Error()
+	if truncated := truncateReason(reason); truncated != reason {
+		reason = truncated
+		err = errors.New(reason) //nolint:err113 // a bounded copy of an error, not a new kind of error
+	}
+
 	span.RecordError(err)
-	span.SetStatus(codes.Error, err.Error())
+	span.SetStatus(codes.Error, reason)
 }

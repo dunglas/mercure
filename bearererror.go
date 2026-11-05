@@ -17,6 +17,17 @@ const (
 	bearerErrInsufficientScope = "insufficient_scope"
 )
 
+// maxErrorReasonLength bounds the refusal reason written to logs and spans, which quotes request data read before any token is verified.
+const maxErrorReasonLength = 256
+
+func truncateReason(reason string) string {
+	if len(reason) <= maxErrorReasonLength {
+		return reason
+	}
+
+	return strings.ToValidUTF8(reason[:maxErrorReasonLength], "") + "…"
+}
+
 // writeBearerChallenge answers an unauthenticated request (no token presented)
 // with a 401 and a bare RFC 6750 Bearer challenge, advertising the protected
 // resource metadata so clients can discover the authorization requirements.
@@ -64,7 +75,7 @@ func (h *Hub) writeAuthError(w http.ResponseWriter, r *http.Request, err error) 
 	// do not have to enable debug logging to diagnose a failing upgrade.
 	ctx := r.Context()
 	if err != nil && h.logger.Enabled(ctx, slog.LevelInfo) {
-		h.logger.LogAttrs(ctx, slog.LevelInfo, "Authorization error", slog.Any("error", err))
+		h.logger.LogAttrs(ctx, slog.LevelInfo, "Authorization error", slog.String("error", truncateReason(err.Error())))
 	}
 }
 
