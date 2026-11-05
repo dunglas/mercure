@@ -51,8 +51,10 @@ func (rc *responseController) setDispatchWriteDeadline(ctx context.Context) bool
 		return true
 	}
 
-	if err := rc.SetWriteDeadline(deadline); err != nil && rc.hub.logger.Enabled(ctx, slog.LevelInfo) {
-		rc.hub.logger.LogAttrs(ctx, slog.LevelInfo, "Unable to set dispatch write deadline", slog.Any("error", err))
+	if err := rc.SetWriteDeadline(deadline); err != nil {
+		if rc.hub.logger.Enabled(ctx, slog.LevelInfo) {
+			rc.hub.logger.LogAttrs(ctx, slog.LevelInfo, "Unable to set dispatch write deadline", slog.Any("error", err))
+		}
 
 		return false
 	}
@@ -136,7 +138,10 @@ func (h *Hub) SubscribeHandler(w http.ResponseWriter, r *http.Request) {
 
 	defer h.shutdown(ctx, s)
 
-	rc.setDefaultWriteDeadline(ctx)
+	// rc is nil if the first write failed, which may have left a partial frame that later writes would complete.
+	if rc == nil || !rc.setDefaultWriteDeadline(ctx) {
+		return
+	}
 
 	var (
 		heartbeatTimer      *time.Timer
@@ -214,7 +219,9 @@ func (h *Hub) SubscribeHandler(w http.ResponseWriter, r *http.Request) {
 				rc.writeDeadline = wd
 			}
 
-			rc.setDefaultWriteDeadline(ctx)
+			if !rc.setDefaultWriteDeadline(ctx) {
+				return
+			}
 
 			if disconnectionTimer == nil {
 				disconnectionTimer = time.NewTimer(time.Until(deadline))
@@ -391,9 +398,12 @@ func (h *Hub) registerSubscriber(ctx context.Context, w http.ResponseWriter, r *
 	// this order: remove first, then dispatch active:false.
 	h.dispatchSubscriptionUpdate(addCtx, s, true)
 
-	h.sendHeaders(ctx, w, s)
+	headersSent := h.sendHeaders(ctx, w, s)
 	rc := h.newResponseController(w, s)
-	rc.flush(ctx)
+
+	if !headersSent || !rc.flush(ctx) {
+		rc = nil
+	}
 
 	if h.logger.Enabled(ctx, slog.LevelInfo) {
 		if claims != nil && h.logger.Enabled(ctx, slog.LevelDebug) {
@@ -431,7 +441,8 @@ var (
 )
 
 // sendHeaders sends correct HTTP headers to create a keep-alive connection.
-func (h *Hub) sendHeaders(ctx context.Context, w http.ResponseWriter, s *LocalSubscriber) {
+// It returns false if the write failed.
+func (h *Hub) sendHeaders(ctx context.Context, w http.ResponseWriter, s *LocalSubscriber) bool {
 	header := w.Header()
 	setEventStreamHeaders(header)
 
@@ -447,9 +458,15 @@ func (h *Hub) sendHeaders(ctx context.Context, w http.ResponseWriter, s *LocalSu
 
 	// Write a comment in the body
 	// Go currently doesn't provide a better way to flush the headers
-	if _, err := w.Write([]byte{':', '\n'}); err != nil && h.logger.Enabled(ctx, slog.LevelInfo) {
-		h.logger.LogAttrs(ctx, slog.LevelInfo, "Failed to write comment", slog.Any("error", err))
+	if _, err := w.Write([]byte{':', '\n'}); err != nil {
+		if h.logger.Enabled(ctx, slog.LevelInfo) {
+			h.logger.LogAttrs(ctx, slog.LevelInfo, "Failed to write comment", slog.Any("error", err))
+		}
+
+		return false
 	}
+
+	return true
 }
 
 func setEventStreamHeaders(header http.Header) {
@@ -627,8 +644,11 @@ func (h *Hub) write(ctx context.Context, rc *responseController, data string) bo
 		return false
 	}
 
-	if _, err := rc.rw.Write([]byte(data)); err != nil && h.logger.Enabled(ctx, slog.LevelDebug) {
-		h.logger.LogAttrs(ctx, slog.LevelDebug, "Failed to write comment", slog.Any("error", err))
+	// A partial write breaks the stream framing, and HTTP/3 does not report it again on flush.
+	if _, err := rc.rw.Write([]byte(data)); err != nil {
+		if h.logger.Enabled(ctx, slog.LevelDebug) {
+			h.logger.LogAttrs(ctx, slog.LevelDebug, "Failed to write comment", slog.Any("error", err))
+		}
 
 		return false
 	}

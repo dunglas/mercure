@@ -137,7 +137,7 @@ func (r *subscribeRecorder) SetWriteDeadline(deadline time.Time) error {
 }
 
 func (r *subscribeRecorder) Write(buf []byte) (int, error) {
-	if time.Now().After(r.writeDeadline) {
+	if r.expired() {
 		return 0, os.ErrDeadlineExceeded
 	}
 
@@ -145,7 +145,7 @@ func (r *subscribeRecorder) Write(buf []byte) (int, error) {
 }
 
 func (r *subscribeRecorder) WriteString(str string) (int, error) {
-	if time.Now().After(r.writeDeadline) {
+	if r.expired() {
 		return 0, os.ErrDeadlineExceeded
 	}
 
@@ -153,13 +153,18 @@ func (r *subscribeRecorder) WriteString(str string) (int, error) {
 }
 
 func (r *subscribeRecorder) FlushError() error {
-	if time.Now().After(r.writeDeadline) {
+	if r.expired() {
 		return os.ErrDeadlineExceeded
 	}
 
 	r.Flush()
 
 	return nil
+}
+
+// expired reports whether the write deadline has passed; a zero deadline means none.
+func (r *subscribeRecorder) expired() bool {
+	return !r.writeDeadline.IsZero() && time.Now().After(r.writeDeadline)
 }
 
 func TestSubscribeNotAFlusher(t *testing.T) {
@@ -848,7 +853,7 @@ func TestSubscriptionEvents(t *testing.T) {
 			body, _ := io.ReadAll(resp.Body)
 
 			assert.Equal(t, http.StatusOK, resp.StatusCode)
-			assert.Empty(t, string(body))
+			assert.Equal(t, ":\n", string(body))
 		})
 
 		wg.Go(func() {
@@ -1869,6 +1874,159 @@ func TestNewResponseControllerNoDeadline(t *testing.T) {
 
 	assert.True(t, rc.writeDeadline.IsZero())
 	assert.True(t, rc.disconnectionTime.IsZero())
+}
+
+// failingRecorder fails every Write while flushing successfully, as an HTTP/3
+// stream does after a write timed out halfway through a DATA frame.
+type failingRecorder struct {
+	*httptest.ResponseRecorder
+
+	deadlineErr error
+}
+
+func (r *failingRecorder) SetWriteDeadline(time.Time) error {
+	return r.deadlineErr
+}
+
+func (*failingRecorder) Write([]byte) (int, error) {
+	return 0, os.ErrDeadlineExceeded
+}
+
+func TestWriteFailureEndsSubscriptionAtAnyLogLevel(t *testing.T) {
+	t.Parallel()
+
+	logger := slog.New(slog.DiscardHandler)
+	h := &Hub{opt: &opt{logger: logger}}
+	w := &failingRecorder{ResponseRecorder: httptest.NewRecorder()}
+	rc := h.newResponseController(w, &LocalSubscriber{})
+
+	assert.False(t, h.write(t.Context(), rc, "data: foo\n\n"))
+}
+
+func TestDispatchWriteDeadlineFailureEndsSubscriptionAtAnyLogLevel(t *testing.T) {
+	t.Parallel()
+
+	logger := slog.New(slog.DiscardHandler)
+	h := &Hub{opt: &opt{dispatchTimeout: time.Second, logger: logger}}
+	w := &failingRecorder{ResponseRecorder: httptest.NewRecorder(), deadlineErr: os.ErrDeadlineExceeded}
+	rc := h.newResponseController(w, &LocalSubscriber{})
+
+	assert.False(t, rc.setDispatchWriteDeadline(t.Context()))
+}
+
+// flakyRecorder fails the first Write, the first flush, or the
+// SetWriteDeadline call numbered failDeadlineCall, and accepts every other call.
+type flakyRecorder struct {
+	*httptest.ResponseRecorder
+
+	mu               sync.Mutex
+	failWrite        bool
+	failFlush        bool
+	failDeadlineCall int
+	deadlineCalls    int
+}
+
+func (r *flakyRecorder) SetWriteDeadline(time.Time) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	r.deadlineCalls++
+	if r.deadlineCalls == r.failDeadlineCall {
+		return os.ErrDeadlineExceeded
+	}
+
+	return nil
+}
+
+func (r *flakyRecorder) Write(p []byte) (int, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	if r.failWrite {
+		r.failWrite = false
+
+		return 0, os.ErrDeadlineExceeded
+	}
+
+	return r.ResponseRecorder.Write(p) //nolint:wrapcheck
+}
+
+func (r *flakyRecorder) FlushError() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	if r.failFlush {
+		r.failFlush = false
+
+		return os.ErrDeadlineExceeded
+	}
+
+	r.Flush()
+
+	return nil
+}
+
+func (r *flakyRecorder) body() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	return r.Body.String()
+}
+
+// A failed operation may leave a partial frame that later successful writes would complete.
+func TestFailedWriteOperationEndsSubscription(t *testing.T) {
+	t.Parallel()
+
+	for name, w := range map[string]*flakyRecorder{
+		"first write":          {failWrite: true},
+		"first flush":          {failFlush: true},
+		"first write deadline": {failDeadlineCall: 1},
+		"drain write deadline": {failDeadlineCall: 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			w.ResponseRecorder = httptest.NewRecorder()
+
+			synctest.Test(t, func(t *testing.T) {
+				hub := hubDrainTestHub(t.Context(), t, 0, time.Minute,
+					WithLogger(slog.New(slog.DiscardHandler)),
+					WithSubscriptionLimits(SubscriptionLimits{Total: 1}),
+				)
+				transport, _ := hub.transport.(*LocalTransport)
+				done := make(chan struct{})
+
+				go func() {
+					defer close(done)
+
+					req := httptest.NewRequest(http.MethodGet, defaultHubURL+"?match=https://example.com/books/1", nil).WithContext(t.Context())
+					hub.SubscribeHandler(w, req)
+				}()
+
+				synctest.Wait()
+				hub.Drain()
+				synctest.Wait()
+				require.NoError(t, hub.Publish(t.Context(), &Update{Topics: []string{"https://example.com/books/1"}, Data: "after"}))
+				synctest.Wait()
+
+				assert.NotContains(t, w.body(), "after")
+
+				select {
+				case <-done:
+				default:
+					t.Error("the subscription must end")
+				}
+
+				transport.RLock()
+				assert.Equal(t, 0, transport.subscribers.Len())
+				transport.RUnlock()
+
+				hub.subscriptionLimiter.mutex.Lock()
+				assert.Equal(t, 0, hub.subscriptionLimiter.total)
+				hub.subscriptionLimiter.mutex.Unlock()
+			})
+		})
+	}
 }
 
 type deadlineRecorder struct {
