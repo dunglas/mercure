@@ -2054,6 +2054,108 @@ func TestDispatchWriteDeadlineWithoutWriteTimeout(t *testing.T) {
 	assert.WithinDuration(t, time.Now().Add(time.Second), w.deadlines[0], 100*time.Millisecond)
 }
 
+// A wrapping writer (e.g. Caddy's IdleTimeoutWriter) may replace a past
+// connection deadline, so write itself must refuse to go past it.
+func TestWriteRefusedPastWriteDeadline(t *testing.T) {
+	t.Parallel()
+
+	h := &Hub{opt: &opt{writeTimeout: 0, dispatchTimeout: time.Second}}
+	w := &deadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
+	rc := h.newResponseController(w, &LocalSubscriber{})
+
+	rc.writeDeadline = time.Now().Add(time.Minute)
+	require.True(t, h.write(t.Context(), rc, "data: before\n\n"))
+
+	rc.writeDeadline = time.Now().Add(-time.Millisecond)
+	assert.False(t, h.write(t.Context(), rc, "data: after\n\n"))
+	assert.Equal(t, "data: before\n\n", w.Body.String())
+}
+
+// stalledClientWriter models a client that stopped reading, behind a wrapper
+// that re-arms a long idle deadline before each write but keeps the
+// handler's deadline as a ceiling, like Caddy 2.11.8.
+type stalledClientWriter struct {
+	*httptest.ResponseRecorder
+
+	mu              sync.Mutex
+	stalled         bool
+	handlerDeadline time.Time
+	failedAt        time.Time
+}
+
+func (w *stalledClientWriter) SetWriteDeadline(deadline time.Time) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+
+	w.handlerDeadline = deadline
+
+	return nil
+}
+
+func (w *stalledClientWriter) Write(p []byte) (int, error) {
+	deadline := time.Now().Add(24 * time.Hour)
+
+	w.mu.Lock()
+	stalled := w.stalled
+
+	if !w.handlerDeadline.IsZero() && w.handlerDeadline.Before(deadline) {
+		deadline = w.handlerDeadline
+	}
+	w.mu.Unlock()
+
+	if !stalled {
+		return w.ResponseRecorder.Write(p) //nolint:wrapcheck
+	}
+
+	time.Sleep(time.Until(deadline))
+
+	w.mu.Lock()
+	w.failedAt = time.Now()
+	w.mu.Unlock()
+
+	return 0, os.ErrDeadlineExceeded
+}
+
+func (w *stalledClientWriter) stall() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+
+	w.stalled = true
+}
+
+// A write started before exp to a client that stopped reading must fail by exp.
+func TestBlockedWriteEndsByTokenExpiry(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		hub := createDummy(t, WithWriteTimeout(0), WithDispatchTimeout(0))
+		topics := []string{"https://example.com/books/1"}
+		// The token expires in one hour.
+		exp := time.Now().Add(time.Hour)
+		w := &stalledClientWriter{ResponseRecorder: httptest.NewRecorder()}
+		done := make(chan struct{})
+
+		go func() {
+			defer close(done)
+
+			req := httptest.NewRequest(http.MethodGet, defaultHubURL+"?match="+topics[0], nil).WithContext(t.Context())
+			req.Header.Add("Authorization", bearerPrefix+createDummyAuthorizedJWT(roleSubscriber, topics))
+			hub.SubscribeHandler(w, req)
+		}()
+
+		synctest.Wait()
+		w.stall()
+		require.NoError(t, hub.Publish(t.Context(), &Update{Topics: topics, Data: "blocked"}))
+		<-done
+
+		w.mu.Lock()
+		defer w.mu.Unlock()
+
+		assert.False(t, w.failedAt.IsZero())
+		assert.False(t, w.failedAt.After(exp))
+	})
+}
+
 // refusingTransport records dispatched updates and removed subscribers and
 // refuses to register subscribers, to exercise the registration-failure path.
 type refusingTransport struct {

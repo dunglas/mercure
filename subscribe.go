@@ -124,6 +124,7 @@ func (h *Hub) getWriteDeadline(s *LocalSubscriber) (deadline time.Time) {
 }
 
 // SubscribeHandler creates a keep alive connection and sends the events to the subscribers.
+// A wrapping ResponseWriter must keep the write deadlines it sets: they end a blocked write by the token's exp.
 //
 //nolint:funlen,gocognit
 func (h *Hub) SubscribeHandler(w http.ResponseWriter, r *http.Request) {
@@ -640,6 +641,11 @@ func (h *Hub) retrieveLastEventID(ctx context.Context, r *http.Request, query ur
 // Write sends the given string to the client.
 // It returns false if the subscriber has been disconnected (e.g. timeout).
 func (h *Hub) write(ctx context.Context, rc *responseController, data string) bool {
+	// The connection deadline cannot enforce exp alone: a wrapping writer (e.g. Caddy's) re-arms it before each write.
+	if !rc.writeDeadline.IsZero() && !time.Now().Before(rc.writeDeadline) {
+		return false
+	}
+
 	if !rc.setDispatchWriteDeadline(ctx) {
 		return false
 	}

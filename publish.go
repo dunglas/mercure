@@ -11,6 +11,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/golang-jwt/jwt/v5"
 	wurl "github.com/nationallibraryofnorway/whatwg-url/url"
 	"go.opentelemetry.io/otel/trace"
 )
@@ -247,6 +248,17 @@ func (h *Hub) PublishHandler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, http.StatusText(status), status)
 
 		return
+	}
+
+	// The body arrives at the client's pace, so the token may have expired since authorize.
+	if claims != nil {
+		if err := jwt.NewValidator().Validate(claims); err != nil {
+			err = fmt.Errorf("%w: %w", ErrInvalidJWT, err)
+			h.writeAuthError(w, r, err)
+			recordSpanError(span, err)
+
+			return
+		}
 	}
 
 	topics := r.PostForm["topic"]

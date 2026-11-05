@@ -37,6 +37,10 @@ In the Caddy module's Go API, `Bolt.Size` is now a `*uint64`: leave it `nil` for
 
 The hub rejects with a `400` a publisher-supplied `id` that contains a character other than printable ASCII or starts or ends with a space: such IDs did not come back unchanged in `Last-Event-ID`. Publish an IRI in its URI form (percent-encode non-ASCII characters).
 
+### Embedding the hub
+
+A `ResponseWriter` wrapping the hub's handlers must keep the write deadlines they set through `http.ResponseController`: they end a blocked write by the token's `exp`. `net/http` and Caddy 2.11.8 and later do; Caddy 2.11.7 replaced them.
+
 ## 1.1.4
 
 In compatibility mode, a subscribe request may carry `last_event_id` beside 0.x parameters again, as in 1.0 to 1.1.2: 1.1.3 rejected it with a `400`. The hub logs a deprecation notice; switch these clients from `topic` to `match`. Mixing 0.x parameters with `match` or `match_*` still gets a `400`.

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 	"testing/synctest"
+	"time"
 	"uuid"
 
 	"github.com/stretchr/testify/assert"
@@ -88,6 +89,60 @@ func TestPublishHandlerUnauthorizedJWT(t *testing.T) {
 
 	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
 	assert.Equal(t, http.StatusText(http.StatusUnauthorized)+"\n", w.Body.String())
+}
+
+// delayedReader returns its content only after delay, like a client sending
+// the body long after the header section.
+type delayedReader struct {
+	delay time.Duration
+	r     io.Reader
+}
+
+func (d *delayedReader) Read(p []byte) (int, error) {
+	time.Sleep(d.delay)
+	d.delay = 0
+
+	return d.r.Read(p) //nolint:wrapcheck
+}
+
+func TestPublishHandlerTokenExpiredWhileReadingBody(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		hub := createDummy(t)
+
+		topics := []string{"https://example.com/books/1"}
+		s := NewLocalSubscriber("", slog.Default(), &TopicMatcherStore{})
+		s.setMatchers(stringsToExactMatchers(topics), stringsToExactMatchers(topics))
+
+		require.NoError(t, hub.transport.AddSubscriber(t.Context(), s))
+
+		form := url.Values{}
+		form.Add("topic", topics[0])
+		form.Add("data", "Hello!")
+		form.Add("private", "on")
+
+		// The token expires in one hour.
+		body := &delayedReader{delay: time.Hour, r: strings.NewReader(form.Encode())}
+		req := httptest.NewRequest(http.MethodPost, defaultHubURL, body)
+		req.Header.Add("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Add("Authorization", bearerPrefix+createDummyAuthorizedJWT(rolePublisher, topics))
+
+		w := httptest.NewRecorder()
+		hub.PublishHandler(w, req)
+
+		resp := w.Result()
+
+		t.Cleanup(func() {
+			assert.NoError(t, resp.Body.Close())
+		})
+
+		assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+		assert.Contains(t, resp.Header.Get("WWW-Authenticate"), `error="invalid_token"`)
+
+		synctest.Wait()
+		assert.Empty(t, s.Receive())
+	})
 }
 
 func TestPublishHandlerInvalidAlgJWT(t *testing.T) {
