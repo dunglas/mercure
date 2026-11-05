@@ -51,11 +51,13 @@ func NewSubscriber(logger *slog.Logger, topicMatcherStore *TopicMatcherStore) *S
 
 // MatchTopics checks if the current subscriber can access to at least one of the given topics.
 func (s *Subscriber) MatchTopics(topics []string, private bool) bool {
-	if !s.matchesAny(topics, s.SubscribedMatchers, s.subscribedPrograms) {
+	// Grants first: the subscribed matchers are client-chosen, and must not run
+	// on private updates, such as subscription events, the client cannot receive.
+	if private && !s.matchesAny(topics, s.AllowedPrivateMatchers, s.allowedPrivatePrograms) {
 		return false
 	}
 
-	return !private || s.matchesAny(topics, s.AllowedPrivateMatchers, s.allowedPrivatePrograms)
+	return s.matchesAny(topics, s.SubscribedMatchers, s.subscribedPrograms)
 }
 
 // Match checks if the current subscriber can receive the given update.
@@ -194,12 +196,16 @@ func (s *Subscriber) pinMatchers(matchers []TopicMatcher) []pinnedMatcher {
 func (s *Subscriber) recomputeEscapedMatchers() {
 	s.EscapedMatchers = make([]string, len(s.SubscribedMatchers))
 	for i, m := range s.SubscribedMatchers {
-		if m.Type == deprecatedMatcherTypeName {
-			s.EscapedMatchers[i] = escapeSubscriptionSegment(m.Pattern)
-		} else {
-			s.EscapedMatchers[i] = escapeSubscriptionSegment(string(m.Type)) + "/" + escapeSubscriptionSegment(m.Pattern)
-		}
+		s.EscapedMatchers[i] = escapeMatcher(m)
 	}
+}
+
+func escapeMatcher(m TopicMatcher) string {
+	if m.Type == deprecatedMatcherTypeName {
+		return escapeSubscriptionSegment(m.Pattern)
+	}
+
+	return escapeSubscriptionSegment(string(m.Type)) + "/" + escapeSubscriptionSegment(m.Pattern)
 }
 
 // escapeSubscriptionSegment encodes one path segment of a subscription URL.

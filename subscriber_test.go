@@ -178,3 +178,33 @@ func TestLiveQueueBoundedBeforeReady(t *testing.T) {
 	assert.Len(t, s.liveQueue, outBufferLength-1)
 	assert.Zero(t, s.Ready(ctx))
 }
+
+// Subscription events are private updates whose topics the client sizes: a
+// stream whose grants exclude them must not run its own URL Patterns on them.
+func TestMatchTopicsChecksGrantsFirst(t *testing.T) {
+	t.Parallel()
+
+	tms, err := NewTopicMatcherStore(100)
+	require.NoError(t, err)
+
+	const pattern = "/.well-known/mercure/subscriptions/*"
+
+	topics := []string{"/.well-known/mercure/subscriptions/exact/foo/urn%3Auuid%3Abar"}
+	key := matchCacheKey{Base: tms.base(), Type: MatcherTypeURLPattern, Pattern: pattern, Topics: topics[0]}
+
+	for _, grants := range [][]TopicMatcher{nil, stringsToExactMatchers([]string{"https://example.com/unrelated"})} {
+		s := NewLocalSubscriber("", slog.Default(), tms)
+		s.setMatchers([]TopicMatcher{{Type: MatcherTypeURLPattern, Pattern: pattern}}, grants)
+
+		assert.False(t, s.MatchTopics(topics, true))
+
+		_, evaluated := tms.matchCache.GetIfPresent(key)
+		assert.False(t, evaluated)
+	}
+
+	s := NewLocalSubscriber("", slog.Default(), tms)
+	s.setMatchers([]TopicMatcher{{Type: MatcherTypeURLPattern, Pattern: pattern}}, []TopicMatcher{{Type: MatcherTypeURLPattern, Pattern: pattern}})
+
+	assert.True(t, s.MatchTopics(topics, true))
+	assert.True(t, s.MatchTopics(topics, false))
+}

@@ -17,6 +17,9 @@ const (
 	// Matching costs at most about 12 µs per URL Pattern byte per KiB of topic,
 	// so about 100 ms for the 8 KiB of patterns a request or a token may carry.
 	maxRequestURLPatternBytes = 8 << 10
+	// Bound the topics of the subscription events of one request: enough for
+	// any single matcher, and for maxMatcherCount matchers of ordinary length.
+	maxSubscriptionEventsMatchersLength = 4 * maxTopicLength
 
 	// paramMatch is both the subscribe query parameter selecting the Exact
 	// matcher type and the mux path-variable name for the subscription API
@@ -52,6 +55,8 @@ var (
 	// be written to the client: for some malformed URL Patterns go-urlpattern
 	// returns a struct dump embedding a live heap pointer (CWE-209).
 	errInvalidMatcherPattern = errors.New("invalid topic matcher pattern")
+
+	errSubscriptionEventsTooLong = fmt.Errorf("percent-encoded matchers too long for subscription events (max %d bytes in total)", maxSubscriptionEventsMatchersLength)
 )
 
 // parseMatchers extracts topic matchers from the subscribe query parameters:
@@ -120,7 +125,28 @@ func (h *Hub) parseMatchers(query url.Values, deprecated bool) ([]TopicMatcher, 
 		return nil, errMissingMatcher
 	}
 
+	if h.subscriptions {
+		if err := checkSubscriptionEventsBudget(matchers); err != nil {
+			return nil, err
+		}
+	}
+
 	return matchers, nil
+}
+
+// checkSubscriptionEventsBudget bounds the topics of the subscription events a
+// request causes: they embed its percent-encoded matchers, skip
+// Update.Validate, miss every cache and are matched against every subscriber.
+func checkSubscriptionEventsBudget(matchers []TopicMatcher) error {
+	length := 0
+	for _, m := range matchers {
+		length += len(escapeMatcher(m))
+		if length > maxSubscriptionEventsMatchersLength {
+			return errSubscriptionEventsTooLong
+		}
+	}
+
+	return nil
 }
 
 // hasModernMatcher reports whether the query carries a 1.x matcher parameter.

@@ -2,6 +2,7 @@ package mercure
 
 import (
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -176,6 +177,54 @@ func TestParseMatchersDoNotRetainTheBody(t *testing.T) {
 		assert.False(t, aliases(string(m.Type), body), m)
 		assert.False(t, aliases(m.Pattern, body), m)
 	}
+}
+
+// Each matcher becomes the topic of a subscription event, percent-encoded, so
+// their total length is bounded when the hub dispatches these events.
+func TestParseMatchersSubscriptionEventsBudget(t *testing.T) {
+	t.Parallel()
+
+	// "<" is percent-encoded as "%3C" in the topics of subscription events.
+	long := make([]string, maxMatcherCount)
+	for i := range long {
+		long[i] = strconv.Itoa(i) + strings.Repeat("<", maxPatternLength-3)
+	}
+
+	_, err := createDummy(t).parseMatchers(url.Values{"match": long}, false)
+	require.NoError(t, err)
+
+	h := createDummy(t, WithSubscriptions())
+
+	_, err = h.parseMatchers(url.Values{"match": long}, false)
+	require.ErrorIs(t, err, errSubscriptionEventsTooLong)
+
+	_, err = h.parseMatchers(url.Values{"match": long[:1]}, false)
+	require.NoError(t, err, "any single matcher fits")
+
+	_, err = h.parseMatchers(url.Values{"match": long[:2]}, false)
+	require.ErrorIs(t, err, errSubscriptionEventsTooLong, "the budget counts percent-encoded bytes")
+
+	prefix := len(escapeMatcher(TopicMatcher{Type: MatcherTypeExact}))
+
+	atBudget := make([]string, 4)
+	for i := range atBudget {
+		atBudget[i] = strconv.Itoa(i) + strings.Repeat("a", maxSubscriptionEventsMatchersLength/4-prefix-1)
+	}
+
+	_, err = h.parseMatchers(url.Values{"match": atBudget}, false)
+	require.NoError(t, err, "exactly at the budget")
+
+	atBudget[3] += "a"
+	_, err = h.parseMatchers(url.Values{"match": atBudget}, false)
+	require.ErrorIs(t, err, errSubscriptionEventsTooLong, "one byte over the budget")
+
+	ordinary := make([]string, maxMatcherCount)
+	for i := range ordinary {
+		ordinary[i] = "https://example.com/rooms/" + strconv.Itoa(i) + "/messages/:id"
+	}
+
+	_, err = h.parseMatchers(url.Values{"match_urlpattern": ordinary}, false)
+	require.NoError(t, err)
 }
 
 // TestParseMatchersURLPatternRelativeAccepted exercises the spec rule that

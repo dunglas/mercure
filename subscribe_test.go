@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -1940,6 +1941,31 @@ func TestNoSubscriptionEventWhenRegistrationFails(t *testing.T) {
 	})
 
 	assert.Equal(t, http.StatusServiceUnavailable, resp.StatusCode)
+	assert.Empty(t, transport.dispatched)
+}
+
+// Each matcher becomes the topic of a subscription event matched against every
+// connected subscriber, so their total length is bounded before registration.
+func TestSubscriptionEventsTooLong(t *testing.T) {
+	t.Parallel()
+
+	query := url.Values{}
+	for i := range maxMatcherCount {
+		query.Add("match", strconv.Itoa(i)+strings.Repeat("<", maxPatternLength-3))
+	}
+
+	transport := &refusingTransport{}
+	hub := createAnonymousDummy(t, WithSubscriptions(), WithTransport(transport))
+
+	req := httptest.NewRequest(http.MethodGet, defaultHubURL+"?"+query.Encode(), nil)
+	w := httptest.NewRecorder()
+
+	hub.SubscribeHandler(w, req)
+
+	resp := w.Result()
+	require.NoError(t, resp.Body.Close())
+
+	assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
 	assert.Empty(t, transport.dispatched)
 }
 

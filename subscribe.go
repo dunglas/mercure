@@ -655,8 +655,9 @@ func (h *Hub) dispatchSubscriptionUpdate(ctx context.Context, s *LocalSubscriber
 		// the only path allowed to set the reserved reservedEventType, and
 		// Validate would reject it. Safe because Topic and Data are hub-built
 		// here (subscription.ID is a hub-constructed path; the JSON encoder
-		// escapes control characters), not attacker-controlled. Keep that
-		// invariant if this function changes.
+		// escapes control characters). Both embed the client's matchers, whose
+		// total length parseMatchers bounds. Keep these invariants if this
+		// function changes.
 		u := &Update{
 			Topics:  []string{subscription.ID},
 			Private: true,
