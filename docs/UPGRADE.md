@@ -90,7 +90,7 @@ url.searchParams.append("match_urlpattern", "https://example.com/books/:id");
 
 - The exact-match parameter is `match` (explicit spelling: `match_exact`); the templated one is `match_urlpattern`, using [URL Pattern](https://urlpattern.spec.whatwg.org) syntax (`:id`, not `{id}`).
 - Parameter names are **case-sensitive**. Any other name under the `match` prefix is rejected with `400`, so typos fail loudly.
-- The `URI Template` matcher type is gone; it survives only on a hub built with `deprecated_topic` running `protocol_version_compatibility 8`. Rewrite templated topics as URL Patterns and string topics as exact topics.
+- The `URI Template` matcher type is gone; it survives only on a hub built with `deprecated_topic` running `protocol_version_compatibility 7` or `8`. There, a URI Template never matches a topic with `.` or `..` path segments (`%2e` spellings included), because URL Patterns read the same topic with those segments removed; only an identical selector matches it. Rewrite templated topics as URL Patterns and string topics as exact topics.
 - The `lastEventID` query parameter is renamed `last_event_id`, and the hub answers with a `Mercure-Last-Event-ID` response field instead of `Last-Event-ID`. `protocol_version_compatibility 8` also accepts `lastEventID` and sends `Last-Event-ID` to requests using `lastEventID` or `topic=`.
 
 ### Migrate your tokens

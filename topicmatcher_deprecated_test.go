@@ -34,6 +34,10 @@ func TestMatchDeprecated(t *testing.T) {
 	// A selector that is not a valid URI Template falls back to exact-only.
 	assert.False(t, tms.matches([]string{"foo"}, deprecatedMatcher("{invalid")))
 
+	assert.True(t, tms.matches([]string{"https://example.com/users/1/x..y/inbox?a=../b#../c"}, deprecatedMatcher("https://example.com/users/1/{+rest}")))
+	// Only the scheme's colon starts a path segment.
+	assert.True(t, tms.matches([]string{"https://example.com/users/1/a:../inbox"}, deprecatedMatcher("https://example.com/users/1/{+rest}")))
+
 	// So does one whose regexp exceeds Go's repeat limit, instead of panicking.
 	tooManyVariables := "/{" + strings.Repeat("a,", 1100) + "a}"
 	assert.False(t, tms.matches([]string{"/foo"}, deprecatedMatcher(tooManyVariables)))
@@ -51,6 +55,44 @@ func TestMatchDeprecated(t *testing.T) {
 		Topics:  "https://example.com/foo/bar",
 	})
 	assert.True(t, found)
+}
+
+// URL Patterns see a topic after dot-segment removal; a template matching the raw
+// string would authorize or deliver it under another prefix.
+func TestMatchDeprecatedAgreesWithURLPatternOnDotSegments(t *testing.T) {
+	t.Parallel()
+
+	tms, err := NewTopicMatcherStore(DefaultTopicMatcherStoreCacheSize)
+	require.NoError(t, err)
+
+	for _, c := range []struct{ topic, template, urlPattern string }{
+		{"https://example.com/users/1/../2/inbox", "https://example.com/users/1/{+rest}", "https://example.com/users/2/*"},
+		{"https://example.com/users/1/%2e%2E/2/inbox", "https://example.com/users/1/{a}/{b}/{c}", "https://example.com/users/2/*"},
+		{"https://example.com/users/1/.%2e/2/inbox", "https://example.com/users/1/{+rest}", "https://example.com/users/2/*"},
+		{"https://example.com/users/2/inbox/../../1/x", "https://example.com/users/2/{+rest}", "https://example.com/users/1/*"},
+		{"https://example.com/users/2/./../1", "https://example.com/users/2/{+rest}", "https://example.com/users/1"},
+		{"https://example.com/users/1/..", "https://example.com/users/1/{id}", "https://example.com/users/"},
+		{"http:../inbox", "http:{id}/inbox", "/inbox"},
+		{"http:%2e%2E/inbox", "http:{id}/inbox", "/inbox"},
+		{"http:.%2e/inbox", "http:{+rest}", "/inbox"},
+	} {
+		require.True(t, tms.matches([]string{c.topic}, TopicMatcher{Type: MatcherTypeURLPattern, Pattern: c.urlPattern}), c.topic)
+		assert.False(t, tms.matches([]string{c.topic}, deprecatedMatcher(c.template)), c.topic)
+		assert.True(t, tms.matches([]string{c.topic}, deprecatedMatcher(c.topic)), "an exact selector still matches")
+	}
+}
+
+// Not parallel: allocation counts are process-wide.
+func TestMatchDeprecatedSkipsDotSegmentScanOnMismatch(t *testing.T) {
+	tms, err := NewTopicMatcherStore(DefaultTopicMatcherStoreCacheSize)
+	require.NoError(t, err)
+
+	tms.matchCache = nil
+	topics := []string{"https://example.com/users/%41/%42"}
+	m := deprecatedMatcher("https://example.com/books/{id}")
+
+	require.False(t, tms.matchDeprecated(topics, m, nil))
+	assert.Zero(t, testing.AllocsPerRun(1000, func() { tms.matchDeprecated(topics, m, nil) }))
 }
 
 func TestTemplateCacheBoundedByWeight(t *testing.T) {

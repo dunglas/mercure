@@ -139,7 +139,7 @@ func TestReservedNamespaceRejectsPatternMatchingTopics(t *testing.T) {
 		{
 			name:       "a scheme embedded in the path is not the topic's own",
 			topic:      "/.well-known/mercure/subscriptions/../../https://example.com",
-			matcher:    TopicMatcher{Type: deprecatedMatcherTypeName, Pattern: "/.well-known/mercure/subscriptions/{+topic}"},
+			matcher:    TopicMatcher{Type: deprecatedMatcherTypeName, Pattern: "/.well-known/mercure/subscriptions/../../https://example.com"},
 			deprecated: true,
 		},
 	} {

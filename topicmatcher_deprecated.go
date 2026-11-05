@@ -36,8 +36,34 @@ func (tms *TopicMatcherStore) matchDeprecated(topics []string, m TopicMatcher, r
 	}
 
 	return tms.cachedMatch(topics, m, func(ts []string, _ string) bool {
-		return slices.ContainsFunc(ts, r.MatchString)
+		return slices.ContainsFunc(ts, func(t string) bool { return r.MatchString(t) && !hasDotSegment(t) })
 	})
+}
+
+// hasDotSegment reports whether URL Pattern matchers, which remove dot segments, would read the topic as another path than templates do.
+// It splits on every character that can start a path segment for the URL parser, including the ":" ending a scheme ("https:../x").
+func hasDotSegment(topic string) bool {
+	// The URL parser's input cleanup.
+	topic = strings.TrimFunc(topic, func(r rune) bool { return r <= ' ' })
+	topic = strings.Map(func(r rune) rune {
+		if r == '\t' || r == '\n' || r == '\r' {
+			return -1
+		}
+
+		return r
+	}, topic)
+
+	path, _, _ := strings.Cut(topic[schemePrefixLen(topic):], "?")
+	path, _, _ = strings.Cut(path, "#")
+
+	for segment := range strings.FieldsFuncSeq(path, func(r rune) bool { return r == '/' || r == '\\' }) {
+		switch decodeUnreservedPercentEncoding(segment) {
+		case ".", "..":
+			return true
+		}
+	}
+
+	return false
 }
 
 // deprecatedMatcherTypeCompiled reports whether the v8 matcher-type code

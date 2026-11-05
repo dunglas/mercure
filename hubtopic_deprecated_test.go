@@ -3,9 +3,16 @@
 package mercure
 
 import (
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
 	"testing"
 
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func stringsToDeprecatedClaims(patterns []string) []matcherClaim {
@@ -69,4 +76,39 @@ func createDeprecatedAuthorizedJWT(r role, topics []string, payload ...any) stri
 	tokenString, _ := token.SignedString(key)
 
 	return tokenString
+}
+
+// URL Patterns read a topic after dot-segment removal: a template must not
+// authorize or deliver it under the raw spelling.
+func TestDeprecatedTemplateIgnoresDotSegments(t *testing.T) {
+	t.Parallel()
+
+	for _, c := range []struct{ template, topic, urlPattern string }{
+		{"https://example.com/users/1/{+rest}", "https://example.com/users/1/../2/inbox", "https://example.com/users/2/*"},
+		{"https://example.com/users/1/{id}", "https://example.com/users/1/..", "https://example.com/users/"},
+		{"https:{id}/inbox", "https:../inbox", "/inbox"},
+		{"https:{id}/inbox", "https:%2e%2E/inbox", "/inbox"},
+	} {
+		t.Run(c.topic, func(t *testing.T) {
+			t.Parallel()
+
+			for _, mode := range []int{7, 8} {
+				hub := createDummy(t, WithProtocolVersionCompatibility(mode))
+				require.True(t, hub.topicMatcherStore.matches([]string{c.topic}, TopicMatcher{Type: MatcherTypeURLPattern, Pattern: c.urlPattern}))
+
+				form := url.Values{"topic": {c.topic}, "private": {"on"}}
+				req := httptest.NewRequest(http.MethodPost, defaultHubURL, strings.NewReader(form.Encode()))
+				req.Header.Add("Content-Type", "application/x-www-form-urlencoded")
+				req.Header.Add("Authorization", bearerPrefix+createDeprecatedAuthorizedJWT(rolePublisher, []string{c.template}))
+
+				w := httptest.NewRecorder()
+				hub.PublishHandler(w, req)
+				assert.Equal(t, http.StatusForbidden, w.Code, "mode %d", mode)
+
+				s := NewLocalSubscriber("", slog.Default(), hub.topicMatcherStore)
+				s.setMatchers(stringsToDeprecatedMatchers([]string{c.template}), stringsToDeprecatedMatchers([]string{c.template}))
+				assert.False(t, s.Match(&Update{Topics: []string{c.topic}, Private: true}), "mode %d", mode)
+			}
+		})
+	}
 }
