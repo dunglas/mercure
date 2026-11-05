@@ -4,11 +4,16 @@ import (
 	"encoding/json"
 	jsonv2 "encoding/json/v2"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"runtime"
 	"strconv"
+	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -192,6 +197,176 @@ func TestSubscriptionsHandler(t *testing.T) {
 		for _, sub := range currentSubs {
 			assert.Contains(t, subscriptions.Subscriptions, sub)
 		}
+	}
+}
+
+// stalledWriter blocks on the first Write of a 200 response, like a client that never reads.
+type stalledWriter struct {
+	header  http.Header
+	blocked chan struct{}
+	release chan struct{}
+	once    sync.Once
+	status  int
+}
+
+func newStalledWriter() *stalledWriter {
+	return &stalledWriter{header: http.Header{}, blocked: make(chan struct{}), release: make(chan struct{}), status: http.StatusOK}
+}
+
+func (w *stalledWriter) Header() http.Header { return w.header }
+
+func (w *stalledWriter) WriteHeader(status int) { w.status = status }
+
+func (w *stalledWriter) Write(b []byte) (int, error) {
+	if w.status == http.StatusOK {
+		w.once.Do(func() {
+			close(w.blocked)
+			<-w.release
+		})
+	}
+
+	return len(b), nil
+}
+
+func liveHeap() uint64 {
+	runtime.GC()
+
+	var m runtime.MemStats
+	runtime.ReadMemStats(&m)
+
+	return m.HeapAlloc
+}
+
+// Subscribers choose the size of their entries: an unread collection must not
+// hold a copy of it.
+//
+//nolint:paralleltest // Measures the live heap.
+func TestSubscriptionsHandlerStalledReadersHoldNoDocument(t *testing.T) {
+	hub := createDummy(t)
+
+	// '"' costs 3 bytes in the entry's id and 2 in its match: about 2 MiB of document.
+	patterns := make([]string, maxMatcherCount)
+	for i := range patterns {
+		patterns[i] = strconv.Itoa(i) + strings.Repeat(`"`, maxPatternLength-5)
+	}
+
+	s := NewLocalSubscriber("", slog.Default(), &TopicMatcherStore{})
+	s.setMatchers(stringsToExactMatchers(patterns), nil)
+	require.NoError(t, hub.transport.AddSubscriber(t.Context(), s))
+
+	cookie := &http.Cookie{Name: defaultCookieName, Value: createDummyAuthorizedJWT(roleSubscriber, []string{"/.well-known/mercure/subscriptions"})}
+
+	const requests = 40
+
+	before := liveHeap()
+	writers := make([]*stalledWriter, 0, requests)
+
+	var wg sync.WaitGroup
+
+	for range requests {
+		req := httptest.NewRequest(http.MethodGet, defaultHubURL+subscriptionsPath, nil)
+		req.AddCookie(cookie)
+
+		w := newStalledWriter()
+		writers = append(writers, w)
+
+		wg.Go(func() { hub.SubscriptionsHandler(w, req) })
+		<-w.blocked
+	}
+
+	held := int64(liveHeap()) - int64(before) //nolint:gosec
+
+	for _, w := range writers {
+		close(w.release)
+	}
+
+	wg.Wait()
+
+	assert.Less(t, held, int64(8<<20), "stalled requests hold %d bytes", held)
+}
+
+// statusRecorder keeps the status of a response it passes through.
+type statusRecorder struct {
+	http.ResponseWriter
+
+	status int
+}
+
+func (w *statusRecorder) WriteHeader(status int) {
+	w.status = status
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w *statusRecorder) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+// A client that stops reading releases its response, and with it the snapshot
+// of subscribers, once the write deadline passes.
+func TestSubscriptionAPIDropsStalledReaders(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name    string
+		options []Option
+		timeout time.Duration
+		single  bool
+	}{
+		{"collection, dispatch timeout", []Option{WithDispatchTimeout(200 * time.Millisecond)}, 200 * time.Millisecond, false},
+		{"subscription, dispatch timeout", []Option{WithDispatchTimeout(200 * time.Millisecond)}, 200 * time.Millisecond, true},
+		{"collection, write timeout", []Option{WithDispatchTimeout(0), WithWriteTimeout(200 * time.Millisecond)}, 200 * time.Millisecond, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			hub := createDummy(t, tc.options...)
+
+			// Larger than the socket buffers of both ends.
+			s := NewLocalSubscriber("", slog.Default(), &TopicMatcherStore{})
+			s.setMatchers(stringsToExactMatchers([]string{"https://example.com/foo"}), nil)
+			s.SubscriptionPayloads = []any{strings.Repeat("a", 32<<20)}
+			require.NoError(t, hub.transport.AddSubscriber(t.Context(), s))
+
+			router := http.NewServeMux()
+			router.HandleFunc("GET "+subscriptionMatchURL, hub.SubscriptionHandler)
+			router.HandleFunc("GET "+subscriptionsURL, hub.SubscriptionsHandler)
+
+			type result struct {
+				status  int
+				elapsed time.Duration
+			}
+
+			results := make(chan result, 1)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				start := time.Now()
+				rec := &statusRecorder{ResponseWriter: w}
+				router.ServeHTTP(rec, r)
+
+				results <- result{rec.status, time.Since(start)}
+			}))
+			t.Cleanup(server.Close)
+
+			path := subscriptionsURL
+			if tc.single {
+				path += "/" + s.EscapedMatchers[0] + "/" + s.EscapedID
+			}
+
+			conn, err := net.Dial("tcp", server.Listener.Addr().String())
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = conn.Close() })
+
+			require.NoError(t, conn.(*net.TCPConn).SetReadBuffer(4096))
+
+			_, err = conn.Write([]byte("GET " + path + " HTTP/1.1\r\nHost: example.com\r\nCookie: " +
+				defaultCookieName + "=" + createDummyAuthorizedJWT(roleSubscriber, []string{"*"}) + "\r\n\r\n"))
+			require.NoError(t, err)
+
+			select {
+			case res := <-results:
+				assert.Equal(t, http.StatusOK, res.status)
+				assert.GreaterOrEqual(t, res.elapsed, tc.timeout)
+			case <-time.After(10 * time.Second):
+				t.Fatal("the handler still writes to a client that stopped reading")
+			}
+		})
 	}
 }
 

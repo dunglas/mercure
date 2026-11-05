@@ -1,8 +1,10 @@
 package mercure
 
 import (
+	"iter"
 	"log/slog"
 	"net/url"
+	"slices"
 	"strings"
 )
 
@@ -281,48 +283,54 @@ func (s *Subscriber) resolveSubscriptionPayload(m TopicMatcher) any {
 // optionally filtered by path variables from the subscription API. A filter
 // with neither topic nor match set is treated as "no filter".
 func (s *Subscriber) getSubscriptions(filter subscriptionFilter, active bool) []subscription {
-	useMatch := filter.match != "" || filter.matchType != ""
+	return slices.Collect(s.subscriptions(filter, active))
+}
 
-	var subscriptions []subscription //nolint:prealloc
+// subscriptions builds each subscription only when the caller asks for it: the
+// client sizes them, up to maxMatcherCount entries of a few KiB each.
+func (s *Subscriber) subscriptions(filter subscriptionFilter, active bool) iter.Seq[subscription] {
+	return func(yield func(subscription) bool) {
+		useMatch := filter.match != "" || filter.matchType != ""
 
-	for k, m := range s.SubscribedMatchers {
-		switch {
-		case useMatch:
-			if filter.match != m.Pattern || filter.matchType != string(m.Type) {
-				continue
+		for k, m := range s.SubscribedMatchers {
+			switch {
+			case useMatch:
+				if filter.match != m.Pattern || filter.matchType != string(m.Type) {
+					continue
+				}
+			case filter.topic != "":
+				// The deprecated /subscriptions/{topic}[/{subscriber}] route
+				// is addressable only by v8 string-selector subscriptions;
+				// modern subscriptions live exclusively under
+				// /subscriptions/{match_type}/{match}.
+				if m.Type != deprecatedMatcherTypeName || filter.topic != m.Pattern {
+					continue
+				}
 			}
-		case filter.topic != "":
-			// The deprecated /subscriptions/{topic}[/{subscriber}] route
-			// is addressable only by v8 string-selector subscriptions;
-			// modern subscriptions live exclusively under
-			// /subscriptions/{match_type}/{match}.
-			if m.Type != deprecatedMatcherTypeName || filter.topic != m.Pattern {
-				continue
+
+			sub := subscription{
+				ID:         "/.well-known/mercure/subscriptions/" + s.EscapedMatchers[k] + "/" + s.EscapedID,
+				Type:       "subscription",
+				Subscriber: s.ID,
+				Active:     active,
+			}
+
+			// Deprecated v8 subscriptions keep emitting the `topic` field (and
+			// no match/match_type) for wire compatibility with v8 consumers.
+			if m.Type == deprecatedMatcherTypeName {
+				sub.Topic = m.Pattern
+			} else {
+				sub.Match = m.Pattern
+				sub.MatchType = string(m.Type)
+			}
+
+			if k < len(s.SubscriptionPayloads) {
+				sub.Payload = s.SubscriptionPayloads[k]
+			}
+
+			if !yield(sub) {
+				return
 			}
 		}
-
-		sub := subscription{
-			ID:         "/.well-known/mercure/subscriptions/" + s.EscapedMatchers[k] + "/" + s.EscapedID,
-			Type:       "subscription",
-			Subscriber: s.ID,
-			Active:     active,
-		}
-
-		// Deprecated v8 subscriptions keep emitting the `topic` field (and
-		// no match/match_type) for wire compatibility with v8 consumers.
-		if m.Type == deprecatedMatcherTypeName {
-			sub.Topic = m.Pattern
-		} else {
-			sub.Match = m.Pattern
-			sub.MatchType = string(m.Type)
-		}
-
-		if k < len(s.SubscriptionPayloads) {
-			sub.Payload = s.SubscriptionPayloads[k]
-		}
-
-		subscriptions = append(subscriptions, sub)
 	}
-
-	return subscriptions
 }

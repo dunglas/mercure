@@ -1,10 +1,13 @@
 package mercure
 
 import (
+	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
+	"errors"
 	"log/slog"
 	"net/http"
 	"strings"
+	"time"
 
 	"go.opentelemetry.io/otel/trace"
 )
@@ -157,31 +160,78 @@ func (h *Hub) SubscriptionsHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	h.writeSubscriptionDocument(w, r, struct {
+		ID            string           `json:"id"`
+		Type          string           `json:"type"`
+		Subscriptions subscriptionList `json:"subscriptions"`
+	}{currentURL, "subscriptions", subscriptionList{subscribers, filter}})
+}
+
+// writeSubscriptionDocument streams v: a client that stops reading holds no
+// copy of the document, and the write deadline releases the snapshot it lists.
+func (h *Hub) writeSubscriptionDocument(w http.ResponseWriter, r *http.Request, v any) {
+	dw := &deadlineWriter{w: w, rc: http.NewResponseController(w), dispatchTimeout: h.dispatchTimeout}
+	if h.writeTimeout != 0 {
+		dw.end = time.Now().Add(h.writeTimeout)
+	}
+
 	w.WriteHeader(http.StatusOK)
 
-	subscriptionCollection := subscriptionCollection{
-		ID:            currentURL,
-		Type:          "subscriptions",
-		Subscriptions: make([]subscription, 0),
-	}
-
-	for _, subscriber := range subscribers {
-		subscriptionCollection.Subscriptions = append(subscriptionCollection.Subscriptions, subscriber.getSubscriptions(filter, true)...)
-	}
-
-	j, err := jsonv2.Marshal(subscriptionCollection, subscriptionJSONOptions)
-	if err != nil {
-		// Can't happen
-		panic(err)
-	}
-
-	if _, err := w.Write(j); err != nil {
+	if err := jsonv2.MarshalWrite(dw, v, subscriptionJSONOptions); err != nil {
 		ctx := r.Context()
 
 		if h.logger.Enabled(ctx, slog.LevelInfo) {
-			h.logger.LogAttrs(ctx, slog.LevelInfo, "Failed to write subscriptions response", slog.Any("error", err))
+			h.logger.LogAttrs(ctx, slog.LevelInfo, "Failed to write subscription API response", slog.Any("error", err))
 		}
 	}
+}
+
+// deadlineWriter drops a client that stops reading for dispatchTimeout, or still reads after end.
+type deadlineWriter struct {
+	w               http.ResponseWriter
+	rc              *http.ResponseController
+	dispatchTimeout time.Duration
+	end             time.Time
+}
+
+func (d *deadlineWriter) Write(p []byte) (int, error) {
+	deadline := d.end
+	if d.dispatchTimeout != 0 {
+		if dt := time.Now().Add(d.dispatchTimeout); deadline.IsZero() || dt.Before(deadline) {
+			deadline = dt
+		}
+	}
+
+	if !deadline.IsZero() {
+		if err := d.rc.SetWriteDeadline(deadline); err != nil && !errors.Is(err, http.ErrNotSupported) {
+			return 0, err //nolint:wrapcheck
+		}
+	}
+
+	return d.w.Write(p) //nolint:wrapcheck
+}
+
+// subscriptionList encodes the subscriptions of a collection one at a time:
+// a client that never reads the response must not hold a copy of it.
+type subscriptionList struct {
+	subscribers []*Subscriber
+	filter      subscriptionFilter
+}
+
+func (l subscriptionList) MarshalJSONTo(enc *jsontext.Encoder) error {
+	if err := enc.WriteToken(jsontext.BeginArray); err != nil {
+		return err //nolint:wrapcheck
+	}
+
+	for _, subscriber := range l.subscribers {
+		for s := range subscriber.subscriptions(l.filter, true) {
+			if err := jsonv2.MarshalEncode(enc, s); err != nil {
+				return err //nolint:wrapcheck
+			}
+		}
+	}
+
+	return enc.WriteToken(jsontext.EndArray) //nolint:wrapcheck
 }
 
 func (h *Hub) SubscriptionHandler(w http.ResponseWriter, r *http.Request) {
@@ -203,28 +253,28 @@ func (h *Hub) SubscriptionHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ctx := r.Context()
+	sub, found := findSubscription(subscribers, id, filter)
+	if !found {
+		http.NotFound(w, r)
 
+		return
+	}
+
+	h.writeSubscriptionDocument(w, r, sub)
+}
+
+func findSubscription(subscribers []*Subscriber, id string, filter subscriptionFilter) (subscription, bool) {
 	for _, subscriber := range subscribers {
 		if subscriber.ID != id {
 			continue
 		}
 
-		for _, subscription := range subscriber.getSubscriptions(filter, true) {
-			j, err := jsonv2.Marshal(subscription, subscriptionJSONOptions)
-			if err != nil {
-				panic(err)
-			}
-
-			if _, err := w.Write(j); err != nil && h.logger.Enabled(ctx, slog.LevelInfo) { //nolint:gosec
-				h.logger.LogAttrs(ctx, slog.LevelInfo, "Failed to write subscription response", slog.Any("subscriber", subscriber), slog.Any("error", err))
-			}
-
-			return
+		for subscription := range subscriber.subscriptions(filter, true) {
+			return subscription, true
 		}
 	}
 
-	http.NotFound(w, r)
+	return subscription{}, false
 }
 
 // authorizeSubscriptionRequest checks the subscriber token against the

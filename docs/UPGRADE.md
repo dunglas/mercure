@@ -27,6 +27,8 @@ When subscription events are on, a subscribe request whose percent-encoded match
 - A `HEAD` request to the subscription endpoint gets the status and event-stream header fields of a `GET`, but opens no subscription. Its response no longer carries `Mercure-Last-Event-ID`, nor `Last-Event-ID` in compatibility mode.
 - The content of a `GET` or `HEAD` subscription request now counts against `max_request_body_size`: larger content gets a `413`. The hub reads and discards it before authorizing the request.
 
+The hub streams subscription API responses (`/.well-known/mercure/subscriptions` and the paths below it) and applies the subscriber timeouts to them: it drops a client that reads nothing for `dispatch_timeout` (5s by default), and any response still being sent after `write_timeout` (600s by default).
+
 ## 1.1.4
 
 In compatibility mode, a subscribe request may carry `last_event_id` beside 0.x parameters again, as in 1.0 to 1.1.2: 1.1.3 rejected it with a `400`. The hub logs a deprecation notice; switch these clients from `topic` to `match`. Mixing 0.x parameters with `match` or `match_*` still gets a `400`.
