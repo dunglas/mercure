@@ -33,6 +33,10 @@ In the Caddy module's Go API, `Bolt.Size` is now a `*uint64`: leave it `nil` for
 - The content of a `GET` or `HEAD` subscription request now counts against `max_request_body_size`: larger content gets a `413`. The hub reads and discards it before authorizing the request.
 - The hub streams subscription API responses (`/.well-known/mercure/subscriptions` and the paths below it) and applies the subscriber timeouts to them: it drops a client that reads nothing for `dispatch_timeout` (5s by default), and any response still being sent after `write_timeout` (600s by default).
 
+### Publishing
+
+The hub rejects with a `400` a publisher-supplied `id` that contains a character other than printable ASCII or starts or ends with a space: such IDs did not come back unchanged in `Last-Event-ID`. Publish an IRI in its URI form (percent-encode non-ASCII characters).
+
 ## 1.1.4
 
 In compatibility mode, a subscribe request may carry `last_event_id` beside 0.x parameters again, as in 1.0 to 1.1.2: 1.1.3 rejected it with a `400`. The hub logs a deprecation notice; switch these clients from `topic` to `match`. Mixing 0.x parameters with `match` or `match_*` still gets a `400`.

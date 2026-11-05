@@ -428,12 +428,13 @@ The request **MUST** be encoded using the `application/x-www-form-urlencoded` fo
     **RECOMMENDED** to set the value to `on` for interoperability, but it **MAY** contain any
     value, including an empty string.
 *   `id` (optional): the topic's revision identifier; used as the SSE `id` property.
-    The provided ID **MUST NOT** start with the `#` character, **MUST NOT** be the reserved
-    value `earliest` (see (#reconciliation)), and **MUST NOT** contain control characters
-    (C0 (U+0000–U+001F), U+007F, or C1 (U+0080–U+009F)) or Unicode format characters (general
-    category `Cf` [@!UNICODE]) — the same constraint as topics (see (#terminology)), since the
-    ID also travels in the `Last-Event-ID` HTTP field.
-    The provided ID **MAY** be a valid IRI. If omitted, the
+    The provided ID **MUST NOT** start with the `#` character and **MUST NOT** be the reserved
+    value `earliest` (see (#reconciliation)). Since the ID also travels in the `Last-Event-ID`
+    HTTP field, whose value has no defined character encoding and loses leading and trailing
+    whitespace [@!RFC9110], the provided ID **MUST** consist only of printable ASCII characters
+    (U+0020–U+007E) and **MUST NOT** start or end with a space (U+0020).
+    The provided ID **MAY** be a valid URI; an IRI **MUST** be converted to its URI form
+    ([@!RFC3987], Section 3.1). If omitted, the
     hub **MUST** generate either a valid IRI [@!RFC3987] or a relative reference consisting of a
     fragment (starting with `#`). A UUID [@RFC9562] or a DID [@DID] **MAY** be used as the IRI; a
     fragment is convenient to return an offset or a sequence that is unique for this hub. A

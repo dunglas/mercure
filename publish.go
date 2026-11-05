@@ -40,7 +40,7 @@ const (
 var (
 	ErrReservedTopic     = errors.New(`topic value resolves into the reserved "/.well-known/mercure" namespace`)
 	ErrReservedWildcard  = errors.New(`topic value "*" is reserved for the wildcard matcher and cannot be published`)
-	ErrInvalidEventID    = errors.New(`"id" field is too long, contains a forbidden control character or invalid UTF-8, starts with "#", or is the reserved value "earliest"`)
+	ErrInvalidEventID    = errors.New(`"id" field is too long, contains a character other than printable ASCII, starts or ends with a space, starts with "#", or is the reserved value "earliest"`)
 	ErrInvalidEventType  = errors.New(`"type" field contains a forbidden control character or invalid UTF-8`)
 	ErrReservedEventType = errors.New(`"type" field uses the reserved value "mercure"`)
 	ErrInvalidTopic      = errors.New("topic is too long, or contains a forbidden control character or invalid UTF-8")
@@ -104,17 +104,16 @@ func (u *Update) Validate(baseURL string) error {
 		}
 	}
 
-	// The id and type end up on the wire as SSE fields (and the id in the
-	// Last-Event-ID header), so reject all control characters and invalid UTF-8,
-	// not only CR/LF/NUL — matching the topic and matcher rules. "#" prefixes are
-	// reserved for hub-generated fragment IDs and "earliest" for the reserved
-	// last-event-id value; accepting either from a publisher would corrupt
-	// reconnection cursors.
-	if !validProtocolString(u.ID) || len(u.ID) > maxEventIDLength ||
+	// "#" prefixes are reserved for hub-generated fragment IDs and "earliest"
+	// for the reserved last-event-id value; accepting either from a publisher
+	// would corrupt reconnection cursors.
+	if len(u.ID) > maxEventIDLength || !roundTripsAsHeader(u.ID) ||
 		strings.HasPrefix(u.ID, "#") || u.ID == EarliestLastEventID {
 		return ErrInvalidEventID
 	}
 
+	// The type ends up on the wire as an SSE field, so reject all control
+	// characters and invalid UTF-8, not only CR/LF/NUL.
 	if !validProtocolString(u.Type) {
 		return ErrInvalidEventType
 	}
@@ -133,6 +132,27 @@ func (u *Update) Validate(baseURL string) error {
 	}
 
 	return nil
+}
+
+// roundTripsAsHeader reports whether id comes back unchanged in Last-Event-ID:
+// browsers send header values as Latin-1 and HTTP parsers trim surrounding
+// spaces (RFC 9110, Section 5.5), so only printable ASCII with inner spaces is safe.
+func roundTripsAsHeader(id string) bool {
+	if id == "" {
+		return true
+	}
+
+	if id[0] == ' ' || id[len(id)-1] == ' ' {
+		return false
+	}
+
+	for i := range len(id) {
+		if c := id[i]; c < ' ' || c > '~' {
+			return false
+		}
+	}
+
+	return true
 }
 
 // Publish broadcasts the given update to all subscribers.

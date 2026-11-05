@@ -25,7 +25,7 @@ The hub authorizes the publication, stores and dispatches it through the configu
 | `topic`   | Yes      | Identifier of the updated topic. **MAY** appear more than once: the first occurrence is the canonical topic, any others are [alternate topics](topics-and-matchers.md#alternate-topics). |
 | `data`    | No       | Payload of the update. Anything you want: JSON, HTML, JSON Patch, plain text.                                                                                                            |
 | `private` | No       | If present, the update is private. The hub delivers it only to subscribers authorized for the topic.                                                                                     |
-| `id`      | No       | Custom event ID. Must not start with `#` or equal the reserved value `earliest`. The hub assigns one if you don't.                                                                       |
+| `id`      | No       | Custom event ID. Printable ASCII only, with no leading or trailing space. Must not start with `#` or equal the reserved value `earliest`. The hub assigns one if you don't.              |
 | `type`    | No       | Custom SSE `event` type. Defaults to `message`. `mercure` is reserved for hub-generated events and is rejected with a `400`.                                                             |
 | `retry`   | No       | Reconnection time hint, in milliseconds.                                                                                                                                                 |
 
