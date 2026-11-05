@@ -194,8 +194,12 @@ func matcherTypeFromParam(key string) (MatcherType, bool) {
 	// Anything not in the wire-addressable set (including the internal
 	// deprecated type) is rejected.
 	mt := MatcherType(suffix)
+	if !knownMatcherType(mt) {
+		return "", false
+	}
 
-	return mt, knownMatcherType(mt)
+	// The key can be a slice of the request body, which the subscriber outlives.
+	return MatcherType(strings.Clone(suffix)), true
 }
 
 // appendMatchers validates each value of one topic matcher query parameter
@@ -214,7 +218,8 @@ func (h *Hub) appendMatchers(matchers []TopicMatcher, matcherType MatcherType, v
 			return nil, err
 		}
 
-		m := TopicMatcher{Type: matcherType, Pattern: v}
+		// The value can be a slice of the request body, which the subscriber outlives.
+		m := TopicMatcher{Type: matcherType, Pattern: strings.Clone(v)}
 		if err := h.topicMatcherStore.validatePattern(m); err != nil {
 			// The compiler error can embed heap internals (CWE-209); hide it
 			// behind a generic sentinel.

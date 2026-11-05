@@ -161,6 +161,25 @@ func TestParseMatchersLimits(t *testing.T) {
 	require.ErrorIs(t, err, errPatternTooLong)
 }
 
+func TestParseMatchersDoNotRetainTheBody(t *testing.T) {
+	t.Parallel()
+
+	h := createDummy(t)
+
+	body := "match_urlpattern=/books/:id&match=/books/1&padding=" + strings.Repeat("a", 1<<20)
+	query, err := url.ParseQuery(body)
+	require.NoError(t, err)
+
+	matchers, err := h.parseMatchers(query, false)
+	require.NoError(t, err)
+	require.Len(t, matchers, 2)
+
+	for _, m := range matchers {
+		assert.False(t, aliases(string(m.Type), body), m)
+		assert.False(t, aliases(m.Pattern, body), m)
+	}
+}
+
 // TestParseMatchersURLPatternRelativeAccepted exercises the spec rule that
 // allows relative URL patterns (anchored at the hub URL). This shape is also
 // used by the hub's own subscription-events stream.

@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"unsafe"
 
 	"github.com/maypok86/otter/v2"
 	"github.com/stretchr/testify/assert"
@@ -196,6 +197,44 @@ func TestURLPatternHeavierThanCacheIsNotCached(t *testing.T) {
 
 	assert.True(t, tms.matches([]string{"/books/1"}, urlPatternMatcher("/books/:id")))
 	assert.Zero(t, tms.urlPatterns.EstimatedSize())
+}
+
+// aliases reports whether s shares its backing array with buf.
+func aliases(s, buf string) bool {
+	p, start := uintptr(unsafe.Pointer(unsafe.StringData(s))), uintptr(unsafe.Pointer(unsafe.StringData(buf)))
+
+	return len(s) > 0 && p >= start && p < start+uintptr(len(buf))
+}
+
+func TestCachesDoNotRetainTheirInput(t *testing.T) {
+	t.Parallel()
+
+	tms, err := NewTopicMatcherStore(DefaultTopicMatcherStoreCacheSize)
+	require.NoError(t, err)
+
+	// Like url.ParseQuery, unescaped names and values are slices of the whole body.
+	body := "match_urlpattern=/books/:id&topic=/books/1&padding=" + strings.Repeat("a", 1<<20)
+	m := TopicMatcher{Type: MatcherType(body[6:16]), Pattern: body[17:27]}
+	topic := body[34:42]
+
+	require.Equal(t, urlPatternMatcher("/books/:id"), m)
+	require.Equal(t, "/books/1", topic)
+
+	require.True(t, tms.matches([]string{topic}, m))
+	require.Equal(t, 1, tms.matchCache.EstimatedSize())
+
+	for k := range tms.matchCache.All() {
+		assert.False(t, aliases(string(k.Type), body))
+		assert.False(t, aliases(k.Pattern, body))
+		assert.False(t, aliases(k.Topics, body))
+	}
+
+	p, err := tms.getOrCompileURLPattern(m.Pattern)
+	require.NoError(t, err)
+
+	for name := range p.Exec("/books/1", tms.base()).Pathname.Groups {
+		assert.False(t, aliases(name, body), "group name %q", name)
+	}
 }
 
 func TestURLPatternWeightExpandsRepetitions(t *testing.T) {

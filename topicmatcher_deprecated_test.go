@@ -109,3 +109,17 @@ func TestURITemplateTooComplexRejectedBeforeCompiling(t *testing.T) {
 	assert.False(t, tms.matchDeprecated([]string{"/x"}, deprecatedMatcher(pattern)))
 	assert.True(t, tms.matchDeprecated([]string{pattern}, deprecatedMatcher(pattern)), "exact comparison still applies")
 }
+
+func TestTemplateCacheDoesNotRetainItsInput(t *testing.T) {
+	t.Parallel()
+
+	tms, err := NewTopicMatcherStore(DefaultTopicMatcherStoreCacheSize)
+	require.NoError(t, err)
+
+	body := "topic=/books/{id}&padding=" + strings.Repeat("a", 1<<20)
+	require.True(t, tms.matches([]string{"/books/1"}, deprecatedMatcher(body[6:17])))
+
+	for k := range tms.templateCache.All() {
+		assert.False(t, aliases(k, body))
+	}
+}

@@ -230,7 +230,8 @@ func cacheCompiled[T any](c *otter.Cache[string, compiled[T]], budget uint64, ke
 		return
 	}
 
-	c.Set(key, compiled[T]{value: value, weight: uint32(weight)})
+	// The key can be a slice of a request body.
+	c.Set(strings.Clone(key), compiled[T]{value: value, weight: uint32(weight)})
 }
 
 // ErrConflictingBaseURL is returned by setBaseURL (via NewHub) when a store
@@ -331,6 +332,11 @@ func (tms *TopicMatcherStore) cachedMatch(topics []string, m TopicMatcher, fn fu
 	}
 
 	r := fn(topics, m.Pattern)
+
+	// The weight counts these strings only: they must not be slices of a request body.
+	k.Type = MatcherType(strings.Clone(string(k.Type)))
+	k.Pattern = strings.Clone(k.Pattern)
+	k.Topics = strings.Clone(k.Topics)
 	tms.matchCache.Set(k, r)
 
 	return r
@@ -368,7 +374,8 @@ func (tms *TopicMatcherStore) getOrCompileURLPattern(pattern string) (*urlpatter
 	}
 
 	// A nil Options keeps ignoreCase disabled, as mandated by the protocol.
-	p, err := urlpattern.New(pattern, base, nil)
+	// The compiled pattern keeps slices of its input, such as group names.
+	p, err := urlpattern.New(strings.Clone(pattern), base, nil)
 	if err != nil {
 		return nil, fmt.Errorf("invalid URL pattern: %w", err)
 	}
