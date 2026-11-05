@@ -498,13 +498,19 @@ func acceptsEventStream(r *http.Request) bool {
 }
 
 // subscribeValues returns the subscription parameters. For GET and HEAD they
-// come from the URL query; for QUERY the application/x-www-form-urlencoded
-// request body is parsed and merged on top, so a subscriber can pass topics
-// either way. Body size is bounded by limitRequestBody, as for the publish
-// endpoint.
+// come from the URL query and any content is discarded; for QUERY the
+// application/x-www-form-urlencoded request body is parsed and merged on top,
+// so a subscriber can pass topics either way. Body size is bounded by
+// limitRequestBody, as for the publish endpoint.
 func (h *Hub) subscribeValues(r *http.Request) (url.Values, error) {
 	values := r.URL.Query()
 	if r.Method != methodQuery {
+		// Unread content would hold the HTTP/2 connection's flow-control window
+		// for the life of the stream; HTTP/3 gives no length to refuse it by.
+		if _, err := io.Copy(io.Discard, r.Body); err != nil {
+			return nil, fmt.Errorf("reading request body: %w", err)
+		}
+
 		return values, nil
 	}
 

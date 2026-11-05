@@ -1,13 +1,18 @@
 package mercure
 
 import (
+	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -109,6 +114,115 @@ func TestQuerySubscribeBodyOverLimitRejectedWith413(t *testing.T) {
 	t.Cleanup(func() { assert.NoError(t, resp.Body.Close()) })
 
 	assert.Equal(t, http.StatusRequestEntityTooLarge, resp.StatusCode)
+}
+
+// Left unread for the life of the stream, the content of a GET or HEAD
+// subscription would hold the HTTP/2 or HTTP/3 connection's flow-control window.
+func TestSubscribeContentConsumed(t *testing.T) {
+	t.Parallel()
+
+	for _, method := range []string{http.MethodGet, http.MethodHead} {
+		for _, knownLength := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/knownLength=%t", method, knownLength), func(t *testing.T) {
+				t.Parallel()
+
+				hub := createAnonymousDummy(t, WithMaxRequestBodySize(1024))
+
+				for _, size := range []int{512, 2048} {
+					content := strings.NewReader(strings.Repeat("a", size))
+					req := httptest.NewRequest(method, defaultHubURL+"?match=https://example.com/books/1", subscribeContent(content, knownLength))
+					w := httptest.NewRecorder()
+
+					s, _ := hub.registerSubscriber(t.Context(), w, req)
+					if s != nil {
+						t.Cleanup(func() { hub.shutdown(t.Context(), s) })
+					}
+
+					if size > 1024 {
+						assert.Nil(t, s)
+						assert.Equal(t, http.StatusRequestEntityTooLarge, w.Code)
+
+						continue
+					}
+
+					assert.Equal(t, http.StatusOK, w.Code)
+					assert.Zero(t, content.Len())
+				}
+			})
+		}
+	}
+}
+
+// subscribeContent hides the length of content when knownLength is false, as
+// for a chunked HTTP/1.1 body or an HTTP/2 or HTTP/3 body without Content-Length.
+func subscribeContent(content *strings.Reader, knownLength bool) io.Reader {
+	if knownLength {
+		return content
+	}
+
+	return struct{ io.Reader }{content}
+}
+
+// A subscription holding unread content must not stall a publish sent on the
+// same HTTP/2 connection, as through a reverse proxy multiplexing its clients.
+func TestSubscribeContentDoesNotStallHTTP2Connection(t *testing.T) {
+	t.Parallel()
+
+	hub := createAnonymousDummy(t)
+
+	srv := httptest.NewUnstartedServer(hub)
+	srv.EnableHTTP2 = true
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+
+	client := srv.Client()
+
+	subCtx, cancelSub := context.WithCancel(t.Context())
+	t.Cleanup(cancelSub)
+
+	// The whole 1 MiB connection window of Go's HTTP/2 server.
+	sent := make(chan struct{})
+	content := &eofNotifier{Reader: bytes.NewReader(make([]byte, 1<<20)), eof: sent}
+	subReq, err := http.NewRequestWithContext(subCtx, http.MethodGet, srv.URL+defaultHubURL+"?match=https://example.com/books/1", content)
+	require.NoError(t, err)
+
+	subResp, err := client.Do(subReq)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = subResp.Body.Close() })
+	require.Equal(t, http.StatusOK, subResp.StatusCode)
+	require.Equal(t, 2, subResp.ProtoMajor)
+
+	<-sent
+
+	form := url.Values{"topic": {"https://example.com/books/1"}, "data": {"x"}}
+	pubCtx, cancelPub := context.WithTimeout(t.Context(), 2*time.Second)
+	t.Cleanup(cancelPub)
+
+	pubReq, err := http.NewRequestWithContext(pubCtx, http.MethodPost, srv.URL+defaultHubURL, strings.NewReader(form.Encode()))
+	require.NoError(t, err)
+	pubReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	pubReq.Header.Set("Authorization", bearerPrefix+mintAccessToken([]byte("publisher"), testResourceIdentifier, publishAllDetails()))
+
+	pubResp, err := client.Do(pubReq)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = pubResp.Body.Close() })
+	assert.Equal(t, http.StatusOK, pubResp.StatusCode)
+}
+
+type eofNotifier struct {
+	io.Reader
+
+	eof  chan struct{}
+	once sync.Once
+}
+
+func (r *eofNotifier) Read(p []byte) (int, error) {
+	n, err := r.Reader.Read(p)
+	if errors.Is(err, io.EOF) {
+		r.once.Do(func() { close(r.eof) })
+	}
+
+	return n, err
 }
 
 // A zero size disables the in-hub limit (delegation to a reverse proxy).

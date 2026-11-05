@@ -209,7 +209,7 @@ func WithHeartbeat(interval time.Duration) Option {
 	}
 }
 
-// WithMaxRequestBodySize bounds the size, in bytes, of publish and QUERY
+// WithMaxRequestBodySize bounds the size, in bytes, of publish and
 // subscribe request bodies; larger requests are rejected with a 413 status
 // code. Defaults to DefaultMaxRequestBodySize, set to 0 to disable the
 // in-hub limit (for example, when a reverse proxy already enforces one).
