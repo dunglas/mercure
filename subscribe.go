@@ -258,7 +258,7 @@ func (h *Hub) SubscribeHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 // registerSubscriber initializes the connection.
-func (h *Hub) registerSubscriber(ctx context.Context, w http.ResponseWriter, r *http.Request) (*LocalSubscriber, *responseController) { //nolint:funlen
+func (h *Hub) registerSubscriber(ctx context.Context, w http.ResponseWriter, r *http.Request) (*LocalSubscriber, *responseController) { //nolint:funlen,gocognit
 	ctx, span := startSpan(ctx, "mercure.subscribe", trace.WithSpanKind(trace.SpanKindConsumer))
 	defer span.End()
 
@@ -331,6 +331,14 @@ func (h *Hub) registerSubscriber(ctx context.Context, w http.ResponseWriter, r *
 	if err != nil {
 		h.writeMatcherParamError(ctx, w, err)
 		recordSpanError(span, err)
+
+		return nil, nil
+	}
+
+	// A HEAD response ends with its header: a stream behind it would hold the connection
+	// and the permit, and net/http discards the writes that would detect a gone client.
+	if r.Method == http.MethodHead {
+		setEventStreamHeaders(w.Header())
 
 		return nil, nil
 	}
@@ -425,20 +433,7 @@ var (
 // sendHeaders sends correct HTTP headers to create a keep-alive connection.
 func (h *Hub) sendHeaders(ctx context.Context, w http.ResponseWriter, s *LocalSubscriber) {
 	header := w.Header()
-
-	// Keep alive, useful only for HTTP 1 clients https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Keep-Alive
-	header["Connection"] = headerConnection
-
-	header["Content-Type"] = headerContentType
-
-	// Disable cache, even for old browsers and proxies
-	header["Cache-Control"] = headerCacheControl
-	header["Pragma"] = headerPragma
-	header["Expires"] = headerExpires
-
-	// NGINX support https://www.nginx.com/resources/wiki/start/topics/examples/x-accel/#x-accel-buffering
-	header["X-Accel-Buffering"] = headerXAccelBuffering
-	header["Incremental"] = headerIncremental
+	setEventStreamHeaders(header)
 
 	if s.RequestLastEventIDSet {
 		responseLastEventID := []string{<-s.responseLastEventID}
@@ -455,6 +450,22 @@ func (h *Hub) sendHeaders(ctx context.Context, w http.ResponseWriter, s *LocalSu
 	if _, err := w.Write([]byte{':', '\n'}); err != nil && h.logger.Enabled(ctx, slog.LevelInfo) {
 		h.logger.LogAttrs(ctx, slog.LevelInfo, "Failed to write comment", slog.Any("error", err))
 	}
+}
+
+func setEventStreamHeaders(header http.Header) {
+	// Keep alive, useful only for HTTP 1 clients https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Keep-Alive
+	header["Connection"] = headerConnection
+
+	header["Content-Type"] = headerContentType
+
+	// Disable cache, even for old browsers and proxies
+	header["Cache-Control"] = headerCacheControl
+	header["Pragma"] = headerPragma
+	header["Expires"] = headerExpires
+
+	// NGINX support https://www.nginx.com/resources/wiki/start/topics/examples/x-accel/#x-accel-buffering
+	header["X-Accel-Buffering"] = headerXAccelBuffering
+	header["Incremental"] = headerIncremental
 }
 
 // errUnsupportedSubscriptionMediaType rejects a QUERY subscription body

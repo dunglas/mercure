@@ -24,6 +24,7 @@ In the Caddy module's Go API, `Bolt.Size` is now a `*uint64`: leave it `nil` for
 
 When subscription events are on, a subscribe request whose percent-encoded matchers add up to more than 16 KiB gets a `400`.
 
+- A `HEAD` request to the subscription endpoint gets the status and event-stream header fields of a `GET`, but opens no subscription. Its response no longer carries `Mercure-Last-Event-ID`, nor `Last-Event-ID` in compatibility mode.
 - The content of a `GET` or `HEAD` subscription request now counts against `max_request_body_size`: larger content gets a `413`. The hub reads and discards it before authorizing the request.
 
 ## 1.1.4

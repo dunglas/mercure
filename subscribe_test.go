@@ -1993,6 +1993,29 @@ func TestSubscriberRemovedWhenRegistrationFails(t *testing.T) {
 	assert.True(t, transport.removed[0].disconnected.Load())
 }
 
+// A HEAD response ends with its header, so a stream behind it would hold the
+// connection and its permit until write_timeout.
+func TestSubscribeHeadOpensNoStream(t *testing.T) {
+	t.Parallel()
+
+	transport := &refusingTransport{}
+	hub := createAnonymousDummy(t, WithSubscriptions(), WithTransport(transport), WithSubscriptionLimits(SubscriptionLimits{Total: 1}))
+
+	for range 2 {
+		req := httptest.NewRequest(http.MethodHead, defaultHubURL+"?match=https://example.com/foo", nil)
+		w := httptest.NewRecorder()
+
+		hub.SubscribeHandler(w, req)
+
+		assert.Equal(t, http.StatusOK, w.Code)
+		assert.Equal(t, "text/event-stream", w.Header().Get("Content-Type"))
+		assert.Zero(t, hub.subscriptionLimiter.total)
+	}
+
+	assert.Empty(t, transport.dispatched)
+	assert.Empty(t, transport.removed)
+}
+
 // The subscription is announced once it exists, so a subscriber authorized for
 // the subscriptions namespace sees its own arrival and needs no reconciliation
 // against the snapshot it fetched from the subscription API.

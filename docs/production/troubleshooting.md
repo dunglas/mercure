@@ -161,7 +161,7 @@ For systemd services, set `LimitNOFILE=100000` in the unit file. For Docker, use
 
 ## Hub responds 405 method not allowed
 
-A `405` means the route does not support the requested method. This hub accepts `GET`, `HEAD`, and `QUERY` for subscriptions, and `POST` for publications. A `GET` without matchers normally returns `400`, or `401` if authentication is required.
+A `405` means the route does not support the requested method. This hub accepts `GET`, `HEAD`, and `QUERY` for subscriptions, and `POST` for publications. A `GET` without matchers normally returns `400`, or `401` if authentication is required. A `HEAD` goes through the same checks and gets the event-stream header fields, but opens no subscription.
 
 Use [transport readiness](health-monitoring.md#mercure-hub-health-endpoints) for health checks. An error response from the subscription endpoint is not a readiness check.
 

@@ -983,7 +983,8 @@ after that one, including any later update carrying the same, reused ID.
 
 The hub **MAY** discard some events for operational reasons. When the request contains a
 `Last-Event-ID` HTTP header or a `last_event_id` query parameter, the hub **MUST** set a
-`Mercure-Last-Event-ID` field on the HTTP response. This document defines the
+`Mercure-Last-Event-ID` field on the HTTP response, except that it **MAY** omit this field from
+the response to a `HEAD` request, which sends no event. This document defines the
 `Mercure-Last-Event-ID` response field and registers it in (#iana-considerations) rather than
 reusing `Last-Event-ID`, whose registration [@!HTML] defines request semantics only.
 
