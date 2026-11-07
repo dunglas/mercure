@@ -21,7 +21,7 @@ func init() { //nolint:gochecknoinits
 type Bolt struct {
 	Path             string   `json:"path,omitempty"`
 	BucketName       string   `json:"bucket_name,omitempty"`
-	Size             uint64   `json:"size,omitempty"`
+	Size             *uint64  `json:"size,omitempty"`
 	CleanupFrequency *float64 `json:"cleanup_frequency,omitempty"`
 
 	transport    *mercure.BoltTransport
@@ -48,6 +48,12 @@ func (b *Bolt) Provision(ctx caddy.Context) error {
 		b.Path = filepath.Join(caddy.AppDataDir(), "mercure.db")
 	}
 
+	// Set before encoding the transport key: gob encodes a nil pointer and a pointer to 0 alike.
+	if b.Size == nil {
+		s := uint64(mercure.BoltDefaultSize)
+		b.Size = &s
+	}
+
 	var key bytes.Buffer
 	if err := gob.NewEncoder(&key).Encode(b); err != nil {
 		return err
@@ -63,7 +69,7 @@ func (b *Bolt) Provision(ctx caddy.Context) error {
 			ctx.Slogger(),
 			b.Path,
 			b.BucketName,
-			b.Size,
+			*b.Size,
 			b.cleanupFrequency(),
 		)
 		if errors.Is(err, bolterrors.ErrTimeout) {
@@ -135,7 +141,7 @@ func (b *Bolt) UnmarshalCaddyfile(d *caddyfile.Dispenser) error {
 					return d.WrapErr(e)
 				}
 
-				b.Size = s
+				b.Size = &s
 			}
 		}
 	}

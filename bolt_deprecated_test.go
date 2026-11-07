@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -20,6 +21,18 @@ func TestNewBoltTransport(t *testing.T) {
 	require.NotNil(t, transport)
 	require.NoError(t, transport.Close(t.Context()))
 	require.NoError(t, os.Remove("test-"+t.Name()+".db"))
+
+	for query, want := range map[string]uint64{"": BoltDefaultSize, "?size=0": 0, "?size=20": 20} {
+		path := filepath.Join(t.TempDir(), "test.db")
+		u, _ = url.Parse("bolt://" + filepath.ToSlash(path) + query)
+		transport, err = DeprecatedNewBoltTransport(u, nil)
+		require.NoError(t, err)
+
+		bt, ok := transport.(*BoltTransport)
+		require.True(t, ok)
+		assert.Equal(t, want, bt.size, query)
+		require.NoError(t, transport.Close(t.Context()))
+	}
 
 	u, _ = url.Parse("bolt://")
 	_, err = DeprecatedNewBoltTransport(u, nil)

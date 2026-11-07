@@ -530,7 +530,7 @@ func TestBoltTransportHistoryBeyondScanLimit(t *testing.T) {
 
 	transport := createBoltTransport(t, 0, 0)
 
-	const n = maxHistoryScan + 2
+	const n = BoltDefaultSize + 2
 
 	topics := []string{"https://example.com/foo"}
 	seedBoltHistory(t, transport, topics[0], n)
@@ -555,7 +555,7 @@ func TestBoltTransportHistoryGivesUpPastScanLimit(t *testing.T) {
 
 	transport := createBoltTransport(t, 0, 0)
 
-	const n = maxHistoryScan + 2
+	const n = BoltDefaultSize + 2
 
 	topics := []string{"https://example.com/foo"}
 	seedBoltHistory(t, transport, topics[0], n)
@@ -573,9 +573,9 @@ func TestBoltTransportHistoryGivesUpPastScanLimit(t *testing.T) {
 func TestBoltTransportHistoryScanLimitFollowsSize(t *testing.T) {
 	t.Parallel()
 
-	assert.Equal(t, uint64(maxHistoryScan), (&BoltTransport{size: 0}).historyScanLimit())
-	assert.Equal(t, uint64(maxHistoryScan), (&BoltTransport{size: 10}).historyScanLimit())
-	assert.Equal(t, uint64(maxHistoryScan+1), (&BoltTransport{size: maxHistoryScan + 1}).historyScanLimit())
+	assert.Equal(t, uint64(BoltDefaultSize), (&BoltTransport{size: 0}).historyScanLimit())
+	assert.Equal(t, uint64(BoltDefaultSize), (&BoltTransport{size: 10}).historyScanLimit())
+	assert.Equal(t, uint64(BoltDefaultSize+1), (&BoltTransport{size: BoltDefaultSize + 1}).historyScanLimit())
 }
 
 func TestBoltTransportEarliestBoundedByScanLimit(t *testing.T) {
@@ -583,7 +583,7 @@ func TestBoltTransportEarliestBoundedByScanLimit(t *testing.T) {
 
 	transport := createBoltTransport(t, 0, 0)
 
-	const n = maxHistoryScan + 2
+	const n = BoltDefaultSize + 2
 
 	topics := []string{"https://example.com/foo"}
 	seedBoltHistory(t, transport, topics[0], n)
@@ -628,7 +628,7 @@ func TestBoltTransportEarliestDoesNotDiscloseOmittedEventID(t *testing.T) {
 				ID: "secret-boundary-id", Topics: []string{"https://example.com/secret"}, Private: private,
 			}))
 			require.NoError(t, transport.db.Update(func(tx *bolt.Tx) error {
-				return tx.Bucket([]byte(transport.bucketName)).SetSequence(maxHistoryScan)
+				return tx.Bucket([]byte(transport.bucketName)).SetSequence(BoltDefaultSize)
 			}))
 			require.NoError(t, transport.Dispatch(t.Context(), &Update{
 				ID: "visible", Topics: []string{"https://example.com/public"},
@@ -658,14 +658,14 @@ func TestBoltTransportFindLastEventIDIgnoresUpdatesPastTheBound(t *testing.T) {
 	require.NoError(t, transport.db.View(func(tx *bolt.Tx) error {
 		b := tx.Bucket([]byte(transport.bucketName))
 
-		seq, found := findLastEventID(b, "5", 5, maxHistoryScan)
+		seq, found := findLastEventID(b, "5", 5, BoltDefaultSize)
 		assert.True(t, found)
 		assert.Equal(t, uint64(5), seq)
 
-		_, found = findLastEventID(b, "5", 3, maxHistoryScan)
+		_, found = findLastEventID(b, "5", 3, BoltDefaultSize)
 		assert.False(t, found)
 
-		seq, found = findLastEventID(b, "3", 3, maxHistoryScan)
+		seq, found = findLastEventID(b, "3", 3, BoltDefaultSize)
 		assert.True(t, found)
 		assert.Equal(t, uint64(3), seq)
 
@@ -899,10 +899,10 @@ func TestBoltTransportReplayLimitIgnoresExactMatchers(t *testing.T) {
 
 	s := NewLocalSubscriber(EarliestLastEventID, slog.Default(), &TopicMatcherStore{})
 	s.setMatchers(stringsToExactMatchers([]string{"https://example.com/a", "https://example.com/b"}), []TopicMatcher{urlPatternMatcher("*")})
-	assert.Equal(t, uint64(maxHistoryScan), transport.replayLimit(s))
+	assert.Equal(t, uint64(BoltDefaultSize), transport.replayLimit(s))
 
 	s.setMatchers([]TopicMatcher{urlPatternMatcher("https://example.com/:id")}, nil)
-	assert.Equal(t, uint64(maxHistoryScan), transport.replayLimit(s))
+	assert.Equal(t, uint64(BoltDefaultSize), transport.replayLimit(s))
 
 	matchers := make([]TopicMatcher, 100)
 	for i := range matchers {

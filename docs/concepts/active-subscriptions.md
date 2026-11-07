@@ -60,6 +60,8 @@ Fields:
 
 Each subscription event's topic embeds the percent-encoded matcher. When the feature is on, the hub answers `400 Bad Request` to a subscription request whose matchers, percent-encoded as `{match_type}/{match}`, add up to more than 16 KiB.
 
+Subscription events are stored in the transport's [history](reconnection-and-history.md#configuring-the-mercure-boltdb-history-size) like published updates, so subscriber churn consumes it.
+
 Subscription events are always **private**. To receive them, the listening subscriber's token needs a `subscribe` grant covering the `/.well-known/mercure/subscriptions/...` topic family.
 
 ## Authorization for subscription events

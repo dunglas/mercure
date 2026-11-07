@@ -88,7 +88,7 @@ If a missing update would invalidate later patches, stop applying events when th
 
 ## The Mercure history buffer
 
-The transport determines whether updates are retained. BoltDB stores history on disk; `transport local` has no replay history. BoltDB's `size 0` default disables automatic retention limits, so monitor disk use and configure a finite size when appropriate.
+The transport determines whether updates are retained. BoltDB stores history on disk; `transport local` has no replay history. BoltDB keeps the last 10,000 updates by default; `size 0` removes the limit, so monitor disk use with it.
 
 **Want us to manage the hub and its history? [Choose Mercure Cloud](https://mercure.rocks/pricing).** For shared history across your own hub instances, [Mercure Enterprise](../production/high-availability.md#self-hosted-transports) includes PostgreSQL, Kafka, Redis/Valkey, and Pulsar transports.
 
@@ -108,7 +108,9 @@ mercure {
 }
 ```
 
-`size` sets the retention target. Cleanup runs probabilistically on publication, so the count can temporarily exceed it. `cleanup_frequency 0` disables cleanup.
+`size` sets the retention target, 10,000 by default. Cleanup runs probabilistically on publication, so the count can temporarily exceed it. `cleanup_frequency 0` disables cleanup.
+
+[Subscription events](active-subscriptions.md) share this history: each subscription stores one event per matcher when it opens and one when it closes. Size the history for subscriber churn as well as publications, and rate-limit subscribe requests at the reverse proxy, or subscribers can push published updates out of the history.
 
 A search for a specific event ID scans at most 10,000 recent events, or `size` events when larger. With `size 0`, an old event can remain stored but fall outside this search window. `earliest` replays the same window. Its `Mercure-Last-Event-ID` response remains `earliest`: IDs outside the replay window may belong to private or unrelated events. See [BoltDB configuration](../deployment/configuration.md#bolt-transport-default-single-node).
 

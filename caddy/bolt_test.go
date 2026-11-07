@@ -1,6 +1,8 @@
 package caddy
 
 import (
+	"encoding/json"
+	"path/filepath"
 	"testing"
 
 	"github.com/caddyserver/caddy/v2/caddyconfig/caddyfile"
@@ -20,5 +22,33 @@ func TestBoltCleanupFrequency(t *testing.T) {
 		var b Bolt
 		require.NoError(t, b.UnmarshalCaddyfile(caddyfile.NewTestDispenser(block)))
 		assert.InDelta(t, want, b.cleanupFrequency(), 0)
+	}
+}
+
+func TestBoltProvisionSize(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		json, caddyfile string
+		want            uint64
+	}{
+		{`{}`, "bolt", mercure.BoltDefaultSize},
+		{`{}`, "bolt {\n\tsize 10000\n}", mercure.BoltDefaultSize},
+		{`{"size":0}`, "bolt {\n\tsize 0\n}", 0},
+		{`{"size":5}`, "bolt {\n\tsize 5\n}", 5},
+	} {
+		fromJSON, fromCaddyfile := &Bolt{}, &Bolt{}
+		require.NoError(t, json.Unmarshal([]byte(tc.json), fromJSON))
+		require.NoError(t, fromCaddyfile.UnmarshalCaddyfile(caddyfile.NewTestDispenser(tc.caddyfile)))
+
+		path := filepath.Join(t.TempDir(), "mercure.db")
+		for _, b := range []*Bolt{fromJSON, fromCaddyfile} {
+			b.Path = path
+			require.NoError(t, b.Provision(hubContext(t, "")))
+			t.Cleanup(func() { assert.NoError(t, b.Cleanup()) })
+			assert.Equal(t, tc.want, *b.Size, tc.caddyfile)
+		}
+
+		assert.Same(t, fromJSON.transport, fromCaddyfile.transport, tc.caddyfile)
 	}
 }

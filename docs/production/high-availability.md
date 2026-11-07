@@ -17,7 +17,7 @@ When availability matters, capacity is only part of the story. A second hub keep
 | ----------------------------- | ----------------------------------------------------------------- |
 | Concurrent connections        | Unlimited by the license; hardware-bound                          |
 | Publish rate                  | Unlimited by the license; hardware-bound                          |
-| History buffer                | No automatic size cap by default; disk-bound                      |
+| History buffer                | 10,000 updates by default; configurable, disk-bound               |
 | Shared state across nodes     | Requires an [Enterprise transport](https://mercure.rocks/pricing) |
 | Transports                    | BoltDB, local                                                     |
 | TLS, HTTP/2, HTTP/3           | Included                                                          |

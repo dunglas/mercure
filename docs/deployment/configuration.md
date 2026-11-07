@@ -161,7 +161,7 @@ The transport stores history and (in clustered builds) synchronizes between node
 mercure {
   transport bolt {
     path /data/mercure.db
-    size 0
+    size 10000
     cleanup_frequency 0.3
   }
   # ...
@@ -173,9 +173,9 @@ mercure {
 | `path`              | Path to the BoltDB file. Default: `mercure.db` in Caddy's application data directory (`/data/caddy/mercure.db` in the image). |
 | `bucket_name`       | Bucket name. Default: `updates`.                                                                                              |
 | `cleanup_frequency` | Probability per publish of running history cleanup; set explicitly when using `size`. `0` (never) to `1` (always).            |
-| `size`              | Retention target; cleanup is probabilistic. `0` for **unlimited** (default; bound only by disk size).                         |
+| `size`              | Retention target; cleanup is probabilistic. Default: `10000`. `0` for **unlimited** (bound only by disk size).                |
 
-With `size 0`, BoltDB does not prune history automatically. Set both `size` and a positive `cleanup_frequency` to enable retention cleanup.
+With `size 0` or `cleanup_frequency 0`, BoltDB does not prune history. The hub still searches and replays only the last 10,000 events, or `size` if larger, so older ones only take up disk space.
 
 ### Local transport (no history)
 

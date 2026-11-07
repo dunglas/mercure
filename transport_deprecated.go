@@ -62,7 +62,7 @@ func DeprecatedNewBoltTransport(u *url.URL, l *slog.Logger) (Transport, error) {
 		bucketName = q.Get("bucket_name")
 	}
 
-	size := uint64(0)
+	size := uint64(BoltDefaultSize)
 	if sizeParameter := q.Get("size"); sizeParameter != "" {
 		size, err = strconv.ParseUint(sizeParameter, 10, 64)
 		if err != nil {

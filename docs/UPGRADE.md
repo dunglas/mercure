@@ -18,6 +18,10 @@ A subscribe request carrying a refused pattern, or over the budget, gets a `400`
 
 History replays test each stored update against every URL Pattern and URI Template of the subscription. A subscription with many of them replays fewer updates: at most 100,000 divided by their number (1,000 updates with 100 URL Patterns), and a `Last-Event-ID` further back is answered as unknown, with `earliest`. Exact matchers do not count.
 
+The Bolt transport now keeps the last 10,000 updates when `size` is unset, in the `transport bolt` block and in the deprecated `transport_url`. It kept everything before, but the hub only searched and replayed the last 10,000 events, so clients see no difference. Set `size 0` to keep an unlimited history. The first cleanup after the upgrade deletes the older updates in one write transaction, which can take a while on a large file. Bolt files never shrink: compact the file offline with `bbolt compact` to reclaim the space. `NewBoltTransport` still treats a size of 0 as unlimited; library users can pass `mercure.BoltDefaultSize`.
+
+In the Caddy module's Go API, `Bolt.Size` is now a `*uint64`: leave it `nil` for the default, or point it to `0` for an unlimited history.
+
 ## 1.1.4
 
 In compatibility mode, a subscribe request may carry `last_event_id` beside 0.x parameters again, as in 1.0 to 1.1.2: 1.1.3 rejected it with a `400`. The hub logs a deprecation notice; switch these clients from `topic` to `match`. Mixing 0.x parameters with `match` or `match_*` still gets a `400`.

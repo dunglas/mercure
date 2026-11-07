@@ -22,14 +22,14 @@ const BoltDefaultCleanupFrequency = 0.3
 
 const defaultBoltBucketName = "updates"
 
-// maxHistoryScan is the default bound on the search for a requested
-// Last-Event-ID: without it an ancient or forged id forces an O(history) scan
-// on every request. See historyScanLimit.
-const maxHistoryScan = 10000
+// BoltDefaultSize is the default history retention. It also bounds the search
+// for a requested Last-Event-ID in an unlimited history: without it an ancient
+// or forged id forces an O(history) scan on every request.
+const BoltDefaultSize = 10000
 
 // maxReplayURLPatternTests bounds the URL Pattern tests of one history replay,
 // which tests each replayed update against every pattern of the subscriber.
-const maxReplayURLPatternTests = 10 * maxHistoryScan
+const maxReplayURLPatternTests = 10 * BoltDefaultSize
 
 // BoltTransport implements the TransportInterface using the Bolt database.
 type BoltTransport struct {
@@ -47,7 +47,8 @@ type BoltTransport struct {
 	lastEventID      string
 }
 
-// NewBoltTransport creates a new BoltTransport.
+// NewBoltTransport creates a new BoltTransport. A size of 0 keeps an unlimited
+// history; BoltDefaultSize is the retention Caddy applies when size is unset.
 func NewBoltTransport(
 	subscriberList *SubscriberList,
 	logger *slog.Logger,
@@ -272,13 +273,9 @@ func findLastEventID(b *bolt.Bucket, lastEventID string, toSeq, scanLimit uint64
 
 // historyScanLimit bounds the search for a requested Last-Event-ID. A
 // configured size is retention the operator pays for, so it stays searchable;
-// maxHistoryScan is the floor and the only bound on an unlimited history.
+// BoltDefaultSize is the floor and the only bound on an unlimited history.
 func (t *BoltTransport) historyScanLimit() uint64 {
-	if t.size > maxHistoryScan {
-		return t.size
-	}
-
-	return maxHistoryScan
+	return max(t.size, BoltDefaultSize)
 }
 
 // replayLimit shrinks the history window of s so that replaying it runs at
