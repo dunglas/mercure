@@ -194,3 +194,18 @@ func TestMintedTokenRoundTrips(t *testing.T) {
 	assert.NotEmpty(t, parsedClaims[claimSub])
 	assert.NotEmpty(t, parsedClaims[claimJTI])
 }
+
+// Without --iss, the token names the hub's origin, which a self issuer accepts.
+func TestAudienceOrigin(t *testing.T) {
+	t.Parallel()
+
+	for aud, want := range map[string]string{
+		"https://hub.example.com/.well-known/mercure":    "https://hub.example.com",
+		"http://localhost:8080/.well-known/mercure":      "http://localhost:8080",
+		"https://example.com/tenant/.well-known/mercure": "https://example.com",
+		"hub.example.com/.well-known/mercure":            "",
+		"":                                               "",
+	} {
+		assert.Equal(t, want, audienceOrigin(aud), aud)
+	}
+}

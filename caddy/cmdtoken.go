@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -52,7 +53,7 @@ var errMissingTokenFlag = errors.New("missing required flag")
 func init() { //nolint:gochecknoinits
 	caddycmd.RegisterCommand(caddycmd.Command{
 		Name:  "mercure-token",
-		Usage: "[--dev] --iss <issuer> --aud <audience> --key <secret-or-@file> [--publish <topic>]... [--subscribe <topic>]...",
+		Usage: "[--dev] [--iss <issuer>] --aud <audience> --key <secret-or-@file> [--publish <topic>]... [--subscribe <topic>]...",
 		Short: "Mint a self-issued Mercure access token",
 		Long: `
 Mints an RFC 9068 JWT access token carrying an RFC 9396 authorization_details
@@ -91,7 +92,7 @@ Example:
 `,
 		CobraFunc: func(cmd *cobra.Command) {
 			cmd.Flags().Bool("dev", false, "fill --iss, --aud, and --key for the quickstart's local dev hub")
-			cmd.Flags().String(claimIss, "", "issuer identifier (the token `iss` claim; must match a trusted issuer on the hub)")
+			cmd.Flags().String(claimIss, "", "issuer identifier (the token `iss` claim; must match a trusted issuer on the hub; default: the origin of --aud)")
 			cmd.Flags().String(claimAud, "", "hub resource identifier (the token `aud` claim; the hub's canonical URL)")
 			cmd.Flags().String("key", "", "signing key (HMAC secret or PEM private key): prefer @path/to/file or @- for stdin; a literal value is visible in process listings and shell history")
 			cmd.Flags().String("alg", "", "signing algorithm (default HS256 for a raw secret; required for a PEM key)")
@@ -192,8 +193,12 @@ func cmdMercureToken(fl caddycmd.Flags) (int, error) {
 		p.applyDevDefaults()
 	}
 
+	if p.iss == "" {
+		p.iss = audienceOrigin(p.aud)
+	}
+
 	if p.iss == "" || p.aud == "" || p.key == "" {
-		return 1, fmt.Errorf("%w: --iss, --aud, and --key are required (or pass --dev)", errMissingTokenFlag)
+		return 1, fmt.Errorf("%w: --aud and --key are required (or pass --dev)", errMissingTokenFlag)
 	}
 
 	signed, claims, alg, err := mint(p)
@@ -210,6 +215,17 @@ func cmdMercureToken(fl caddycmd.Flags) (int, error) {
 	}
 
 	return 0, nil
+}
+
+// audienceOrigin returns the origin of aud, the iss a hub trusting its own URL
+// accepts, or "" when aud is not an absolute URL.
+func audienceOrigin(aud string) string {
+	u, err := url.Parse(aud)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return ""
+	}
+
+	return u.Scheme + "://" + u.Host
 }
 
 // mint assembles and signs the RFC 9068 access token described by p, returning
