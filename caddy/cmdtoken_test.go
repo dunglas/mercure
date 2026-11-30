@@ -3,9 +3,12 @@ package caddy
 import (
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
+	urlpattern "github.com/dunglas/go-urlpattern"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -113,6 +116,52 @@ func TestBuildAuthorizationDetailsMergesExactAndURLPattern(t *testing.T) {
 // directly (bypassing the hub) to catch structural mistakes — wrong typ, a
 // claims shape the server-side validator in this repo would also reject —
 // without needing a running hub.
+func TestBuildAuthorizationDetailsRejectsInvalidURLPatterns(t *testing.T) {
+	t.Parallel()
+
+	for _, p := range []*tokenParams{
+		{subscribeURL: []string{`/books/(\d{2,4})`}},
+		{publishURL: []string{"https://example.com/books/:id", `https://(\pL+).example.com/*`}},
+		{subscribeURL: []string{"/books/:id("}},
+		{subscribeURL: []string{""}},
+		{subscribe: []string{""}},
+		{subscribeURL: []string{"https://example.com/\t"}},
+		{publish: []string{"https://example.com/\x00"}},
+	} {
+		_, err := p.buildAuthorizationDetails()
+		require.Error(t, err)
+	}
+
+	p := &tokenParams{subscribeURL: []string{`/books/(a{1000})`}}
+	_, err := p.buildAuthorizationDetails()
+	require.ErrorIs(t, err, urlpattern.ErrRegexpGroup)
+	assert.Contains(t, err.Error(), "--subscribe-urlpattern")
+
+	maxPatterns := make([]string, maxTokenURLPatternBytes/maxTokenPatternLength+1)
+	for i := range maxPatterns {
+		prefix := "https://example.com/" + strconv.Itoa(i) + "/"
+		maxPatterns[i] = prefix + strings.Repeat("a", maxTokenPatternLength-len(prefix))
+	}
+
+	_, err = (&tokenParams{subscribeURL: maxPatterns}).buildAuthorizationDetails()
+	require.Error(t, err)
+
+	_, err = (&tokenParams{publishURL: maxPatterns[:len(maxPatterns)-1], subscribeURL: maxPatterns[:len(maxPatterns)-1]}).buildAuthorizationDetails()
+	require.NoError(t, err, "publish and subscribe have separate URL pattern budgets")
+
+	tooMany := make([]string, maxTokenTopics+1)
+	for i := range tooMany {
+		tooMany[i] = "https://example.com/" + strconv.Itoa(i)
+	}
+
+	_, err = (&tokenParams{subscribe: tooMany}).buildAuthorizationDetails()
+	require.Error(t, err)
+
+	p = &tokenParams{subscribeURL: []string{"/books/:id", "/.well-known/mercure/subscriptions/exact/:topic/:subscriber", "/books/:id/(.*)", `/books/(\d+)`}}
+	_, err = p.buildAuthorizationDetails()
+	require.NoError(t, err, "relative patterns, wildcard groups and linear regexp groups stay valid")
+}
+
 func TestMintedTokenRoundTrips(t *testing.T) {
 	t.Parallel()
 

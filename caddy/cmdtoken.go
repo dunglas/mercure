@@ -9,9 +9,12 @@ import (
 	"os"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 	"uuid"
 
 	caddycmd "github.com/caddyserver/caddy/v2/cmd"
+	urlpattern "github.com/dunglas/go-urlpattern"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/spf13/cobra"
 )
@@ -57,7 +60,7 @@ claim, signed with the given key, and prints the compact JWS to stdout.
 
 --publish and --subscribe accept an exact topic and may be repeated;
 --publish-urlpattern and --subscribe-urlpattern accept a WHATWG URL Pattern
-and may also be repeated. These mirror the "match" and "match_urlpattern"
+whose regexp groups the hub accepts, and may also be repeated. These mirror the "match" and "match_urlpattern"
 subscribe query parameters (see docs/concepts/topics-and-matchers.md): the
 grant on the token uses the same matcher vocabulary as the subscription URL
 it authorizes.
@@ -317,6 +320,26 @@ func (p *tokenParams) buildAuthorizationDetails() ([]authDetail, error) {
 		}
 	}
 
+	if len(p.publish)+len(p.publishURL)+len(p.subscribe)+len(p.subscribeURL) > maxTokenTopics {
+		return nil, fmt.Errorf("%w (max %d)", errTooManyTokenTopics, maxTokenTopics)
+	}
+
+	if err := validateTokenMatchers("--publish", p.publish, false); err != nil {
+		return nil, err
+	}
+
+	if err := validateTokenMatchers("--publish-urlpattern", p.publishURL, true); err != nil {
+		return nil, err
+	}
+
+	if err := validateTokenMatchers("--subscribe", p.subscribe, false); err != nil {
+		return nil, err
+	}
+
+	if err := validateTokenMatchers("--subscribe-urlpattern", p.subscribeURL, true); err != nil {
+		return nil, err
+	}
+
 	var details []authDetail
 
 	if pub := matchers(p.publish, p.publishURL); len(pub) > 0 {
@@ -337,6 +360,73 @@ func (p *tokenParams) buildAuthorizationDetails() ([]authDetail, error) {
 	}
 
 	return details, nil
+}
+
+const (
+	// urlPatternCheckBase stands in for the hub's URL, which relative patterns resolve against.
+	urlPatternCheckBase     = "https://mercure.invalid/.well-known/mercure"
+	maxTokenTopics          = 100
+	maxTokenPatternLength   = 4096
+	maxTokenURLPatternBytes = 8 << 10
+)
+
+var (
+	errTooManyTokenTopics    = errors.New("too many topics")
+	errEmptyTokenMatcher     = errors.New("must not be empty")
+	errTokenPatternTooLong   = errors.New("pattern too long")
+	errInvalidTokenMatcher   = errors.New("must be valid UTF-8 without control characters")
+	errTokenURLPatternBudget = errors.New("URL pattern budget exceeded")
+)
+
+// validateTokenMatchers refuses patterns and budgets the hub rejects, instead of minting an unusable token.
+func validateTokenMatchers(flag string, patterns []string, isURLPattern bool) error {
+	var urlPatternBytes int
+
+	for _, pattern := range patterns {
+		if pattern == "" {
+			return fmt.Errorf("invalid %s value %q: %w", flag, pattern, errEmptyTokenMatcher)
+		}
+
+		if len(pattern) > maxTokenPatternLength {
+			return fmt.Errorf("invalid %s value: %w (max %d bytes)", flag, errTokenPatternTooLong, maxTokenPatternLength)
+		}
+
+		if !validTokenProtocolString(pattern) {
+			return fmt.Errorf("invalid %s value %q: %w", flag, pattern, errInvalidTokenMatcher)
+		}
+
+		if !isURLPattern {
+			continue
+		}
+
+		if urlPatternBytes += len(pattern); urlPatternBytes > maxTokenURLPatternBytes {
+			return fmt.Errorf("invalid %s values: %w (max %d bytes)", flag, errTokenURLPatternBudget, maxTokenURLPatternBytes)
+		}
+
+		if _, err := urlpattern.New(pattern, urlPatternCheckBase, &urlpattern.Options{Untrusted: true}); err != nil {
+			return fmt.Errorf("invalid %s value %q: %w", flag, pattern, err)
+		}
+	}
+
+	return nil
+}
+
+// validTokenProtocolString mirrors the hub's validProtocolString check (see matchertype.go).
+func validTokenProtocolString(s string) bool {
+	for i := 0; i < len(s); {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		if r == utf8.RuneError && size == 1 {
+			return false
+		}
+
+		if r <= 0x1F || (r >= 0x7F && r <= 0x9F) || unicode.Is(unicode.Cf, r) {
+			return false
+		}
+
+		i += size
+	}
+
+	return true
 }
 
 // matchers merges an --X (exact) and --X-urlpattern flag pair into the
