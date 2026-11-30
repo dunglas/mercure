@@ -16,6 +16,8 @@ URL Patterns are restricted:
 
 A subscribe request carrying a refused pattern, or over the budget, gets a `400`. A token granting one, or over the budget, is rejected with `401`.
 
+History replays test each stored update against every URL Pattern and URI Template of the subscription. A subscription with many of them replays fewer updates: at most 100,000 divided by their number (1,000 updates with 100 URL Patterns), and a `Last-Event-ID` further back is answered as unknown, with `earliest`. Exact matchers do not count.
+
 ## 1.1.4
 
 In compatibility mode, a subscribe request may carry `last_event_id` beside 0.x parameters again, as in 1.0 to 1.1.2: 1.1.3 rejected it with a `400`. The hub logs a deprecation notice; switch these clients from `topic` to `match`. Mixing 0.x parameters with `match` or `match_*` still gets a `400`.

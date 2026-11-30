@@ -27,6 +27,10 @@ const defaultBoltBucketName = "updates"
 // on every request. See historyScanLimit.
 const maxHistoryScan = 10000
 
+// maxReplayURLPatternTests bounds the URL Pattern tests of one history replay,
+// which tests each replayed update against every pattern of the subscriber.
+const maxReplayURLPatternTests = 10 * maxHistoryScan
+
 // BoltTransport implements the TransportInterface using the Bolt database.
 type BoltTransport struct {
 	sync.RWMutex
@@ -277,6 +281,17 @@ func (t *BoltTransport) historyScanLimit() uint64 {
 	return maxHistoryScan
 }
 
+// replayLimit shrinks the history window of s so that replaying it runs at
+// most maxReplayURLPatternTests URL Pattern tests.
+func (t *BoltTransport) replayLimit(s *LocalSubscriber) uint64 {
+	limit := t.historyScanLimit()
+	if n := s.compiledMatcherCount(); n > 0 && limit > maxReplayURLPatternTests/n {
+		return maxReplayURLPatternTests / n
+	}
+
+	return limit
+}
+
 // replayHistory dispatches the authorized updates stored after fromSeq.
 func (t *BoltTransport) replayHistory(
 	ctx context.Context,
@@ -289,7 +304,16 @@ func (t *BoltTransport) replayHistory(
 	binary.BigEndian.PutUint64(from, fromSeq+1)
 
 	c := b.Cursor()
+
+replay:
 	for k, v := c.Seek(from); k != nil; k, v = c.Next() {
+		// Updates matching nothing never reach Dispatch, which notices disconnections.
+		select {
+		case <-ctx.Done():
+			break replay
+		default:
+		}
+
 		// Dispatched since the subscribe snapshot: the live queue owns it.
 		if pastSeqBound(k, toSeq) {
 			break
@@ -337,7 +361,7 @@ func (t *BoltTransport) dispatchHistory(ctx context.Context, s *LocalSubscriber,
 
 		if s.RequestLastEventID == EarliestLastEventID {
 			var fromSeq uint64
-			if limit := t.historyScanLimit(); toSeq > limit {
+			if limit := t.replayLimit(s); toSeq > limit {
 				fromSeq = toSeq - limit
 			}
 
@@ -345,7 +369,7 @@ func (t *BoltTransport) dispatchHistory(ctx context.Context, s *LocalSubscriber,
 			return t.replayHistory(ctx, s, b, fromSeq, toSeq, EarliestLastEventID)
 		}
 
-		fromSeq, found := findLastEventID(b, s.RequestLastEventID, toSeq, t.historyScanLimit())
+		fromSeq, found := findLastEventID(b, s.RequestLastEventID, toSeq, t.replayLimit(s))
 		if !found {
 			// Nothing replayed, so no event precedes a first one sent: the
 			// protocol reserves "earliest" to tell the subscriber to re-fetch.

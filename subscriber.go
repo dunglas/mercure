@@ -130,6 +130,24 @@ func (s *Subscriber) setMatchers(subscribed, allowedPrivate []TopicMatcher) {
 	s.resolveSubscriptionPayloads()
 }
 
+// compiledMatcherCount returns how many URL Patterns and URI Templates matching an update may test.
+func (s *Subscriber) compiledMatcherCount() uint64 {
+	var n uint64
+
+	for _, matchers := range [...][]TopicMatcher{s.SubscribedMatchers, s.AllowedPrivateMatchers} {
+		for _, m := range matchers {
+			switch {
+			case m.Pattern == "*":
+			case m.Type == MatcherTypeURLPattern,
+				m.Type == deprecatedMatcherTypeName && strings.Contains(m.Pattern, "{"):
+				n++
+			}
+		}
+	}
+
+	return n
+}
+
 type pinnedMatcher struct {
 	matcher  TopicMatcher
 	compiled compiledMatcher

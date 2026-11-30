@@ -851,3 +851,64 @@ func TestBoltTransportCleanupRemovesEveryExpiredEntry(t *testing.T) {
 		return nil
 	}))
 }
+
+// Each replayed update is tested against every URL Pattern of the subscriber.
+func TestBoltTransportReplayBoundedByURLPatterns(t *testing.T) {
+	t.Parallel()
+
+	transport := createBoltTransport(t, 0, 0)
+
+	const patterns = 1000
+
+	window := maxReplayURLPatternTests / patterns
+	seedBoltHistory(t, transport, "https://example.com/foo", window+10)
+
+	matchers := make([]TopicMatcher, patterns)
+	matchers[0] = urlPatternMatcher("https://example.com/foo")
+
+	for i := 1; i < patterns; i++ {
+		matchers[i] = urlPatternMatcher("https://example.com/bar/" + strconv.Itoa(i))
+	}
+
+	tms, err := NewTopicMatcherStore(DefaultTopicMatcherStoreCacheSize)
+	require.NoError(t, err)
+
+	s := NewLocalSubscriber(EarliestLastEventID, transport.logger, tms)
+	s.setMatchers(matchers, nil)
+	require.NoError(t, transport.AddSubscriber(t.Context(), s))
+
+	assert.Equal(t, EarliestLastEventID, <-s.responseLastEventID)
+	assert.Equal(t, "11", (<-s.Receive()).ID)
+
+	s.Disconnect()
+
+	// A Last-Event-ID before the window is not searched.
+	s = NewLocalSubscriber("5", transport.logger, tms)
+	s.setMatchers(matchers, nil)
+	require.NoError(t, transport.AddSubscriber(t.Context(), s))
+
+	assert.Equal(t, EarliestLastEventID, <-s.responseLastEventID)
+
+	s.Disconnect()
+}
+
+func TestBoltTransportReplayLimitIgnoresExactMatchers(t *testing.T) {
+	t.Parallel()
+
+	transport := &BoltTransport{}
+
+	s := NewLocalSubscriber(EarliestLastEventID, slog.Default(), &TopicMatcherStore{})
+	s.setMatchers(stringsToExactMatchers([]string{"https://example.com/a", "https://example.com/b"}), []TopicMatcher{urlPatternMatcher("*")})
+	assert.Equal(t, uint64(maxHistoryScan), transport.replayLimit(s))
+
+	s.setMatchers([]TopicMatcher{urlPatternMatcher("https://example.com/:id")}, nil)
+	assert.Equal(t, uint64(maxHistoryScan), transport.replayLimit(s))
+
+	matchers := make([]TopicMatcher, 100)
+	for i := range matchers {
+		matchers[i] = urlPatternMatcher("https://example.com/" + strconv.Itoa(i) + "/:id")
+	}
+
+	s.setMatchers(matchers, nil)
+	assert.Equal(t, uint64(maxReplayURLPatternTests/100), transport.replayLimit(s))
+}
