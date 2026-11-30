@@ -126,6 +126,9 @@ func (mc *matcherClaim) UnmarshalJSON(data []byte) error {
 // control-character rejection the query parser enforces also apply here (the
 // entry count is already capped by validateJWT).
 func resolveMatcherClaims(tms *TopicMatcherStore, claims []matcherClaim, deprecated bool) error {
+	// A subscriber matches its granted URL Patterns against every update, as it does its subscribed ones.
+	var urlPatternBytes int
+
 	for i := range claims {
 		if err := validateMatcherValue(claims[i].Pattern); err != nil {
 			return err
@@ -136,20 +139,31 @@ func resolveMatcherClaims(tms *TopicMatcherStore, claims []matcherClaim, depreca
 			if !deprecated {
 				return errStringClaimRequiresCompat
 			}
-
-			claims[i].Type = deprecatedMatcherTypeName
 		case deprecatedMatcherTypeName:
 			// Only reachable through a forged object-form claim or a re-run
 			// of an already-resolved string claim; reject it in modern mode.
 			if !deprecated {
 				return errStringClaimRequiresCompat
 			}
+		case MatcherTypeExact:
+		case MatcherTypeURLPattern:
+			if urlPatternBytes += len(claims[i].Pattern); urlPatternBytes > maxRequestURLPatternBytes {
+				return errMatcherBudgetExceeded
+			}
+		default:
+			return ErrUnsupportedMatcherType
+		}
+	}
+
+	for i := range claims {
+		switch claims[i].Type {
+		case "":
+			claims[i].Type = deprecatedMatcherTypeName
 		case MatcherTypeExact, MatcherTypeURLPattern:
 			if err := tms.validatePattern(claims[i].TopicMatcher); err != nil {
 				return fmt.Errorf("invalid matcher in JWT claim: %w", err)
 			}
-		default:
-			return ErrUnsupportedMatcherType
+		case deprecatedMatcherTypeName:
 		}
 	}
 

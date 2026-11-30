@@ -2,10 +2,18 @@
 
 package mercure
 
+import "regexp"
+
 // matchDeprecated is the stub compiled without the deprecated_topic
 // build tag: v8 matchers are not in the binary, so nothing matches.
-func (tms *TopicMatcherStore) matchDeprecated([]string, TopicMatcher) bool {
+func (tms *TopicMatcherStore) matchDeprecated([]string, TopicMatcher, *regexp.Regexp) bool {
 	return false
+}
+
+// compileDeprecated is the stub compiled without the deprecated_topic build
+// tag: v8 templates are never compiled.
+func (tms *TopicMatcherStore) compileDeprecated(string) (compiledMatcher, uint64, bool) {
+	return compiledMatcher{}, 0, false
 }
 
 // validateDeprecated is the stub compiled without the deprecated_topic build

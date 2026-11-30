@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"log/slog"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -87,6 +88,61 @@ func TestMatchTopic(t *testing.T) {
 
 	assert.True(t, s.Match(&Update{Topics: []string{"https://example.com/books/1"}}))
 	assert.True(t, s.Match(&Update{Topics: []string{"https://example.com/no-match"}}))
+}
+
+func TestMatchTopicDoesNotRecompileEvictedPatterns(t *testing.T) {
+	t.Parallel()
+
+	tms, err := NewTopicMatcherStore(DefaultTopicMatcherStoreCacheSize)
+	require.NoError(t, err)
+
+	subscribed := urlPatternMatcher("https://example.com/books/:id")
+	private := urlPatternMatcher("https://example.com/books/1")
+
+	s := NewLocalSubscriber("", slog.Default(), tms)
+	s.setMatchers([]TopicMatcher{subscribed, exactMatcher("https://example.com/foo")}, []TopicMatcher{private})
+
+	// Other subscribers' patterns evicted these ones.
+	tms.urlPatterns.InvalidateAll()
+
+	assert.True(t, s.Match(&Update{Topics: []string{"https://example.com/books/1"}, Private: true}))
+	assert.False(t, s.Match(&Update{Topics: []string{"https://example.com/books/2"}, Private: true}))
+	assert.True(t, s.Match(&Update{Topics: []string{"https://example.com/books/2"}}))
+	assert.True(t, s.Match(&Update{Topics: []string{"https://example.com/foo"}}))
+
+	for _, m := range []TopicMatcher{subscribed, private} {
+		_, compiled := tms.urlPatterns.GetIfPresent(tms.base() + topicsKeySeparator + m.Pattern)
+		assert.False(t, compiled, m.Pattern)
+	}
+}
+
+func TestSubscriberPinsAtMostTheRequestWeight(t *testing.T) {
+	t.Parallel()
+
+	tms, err := NewTopicMatcherStore(DefaultTopicMatcherStoreCacheSize)
+	require.NoError(t, err)
+
+	fits := int(maxRequestPatternWeight / (uint64(len(tms.base())) + urlPatternWeight(maximalURLPatterns(1)[0])))
+	patterns := maximalURLPatterns(fits + 1)
+
+	grants := make([]TopicMatcher, len(patterns))
+	for i, p := range patterns {
+		grants[i] = urlPatternMatcher(p)
+	}
+
+	s := NewLocalSubscriber("", slog.Default(), tms)
+	s.setMatchers([]TopicMatcher{urlPatternMatcher("https://example.com/*")}, grants)
+
+	require.Len(t, s.allowedPrivatePrograms, len(grants))
+
+	for i := range fits {
+		assert.Equal(t, grants[i], s.allowedPrivatePrograms[i].matcher)
+	}
+
+	assert.Zero(t, s.allowedPrivatePrograms[fits], "over the budget")
+
+	lastTopic := "https://example.com/" + strconv.Itoa(fits) + "/" + strings.Repeat("a", maxPatternLength-len("https://example.com/"+strconv.Itoa(fits)+"/"))
+	assert.True(t, s.Match(&Update{Topics: []string{lastTopic}, Private: true}))
 }
 
 func TestSubscriberDoesNotBlockWhenChanIsFull(t *testing.T) {

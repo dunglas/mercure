@@ -14,6 +14,9 @@ const (
 	maxPatternLength = 4096
 	// Bound total pattern compilation work before compiling any pattern.
 	maxRequestPatternWeight = 4 * maxURLPatternWeight
+	// Matching costs at most about 12 µs per URL Pattern byte per KiB of topic,
+	// so about 100 ms for the 8 KiB of patterns a request or a token may carry.
+	maxRequestURLPatternBytes = 8 << 10
 
 	// paramMatch is both the subscribe query parameter selecting the Exact
 	// matcher type and the mux path-variable name for the subscription API
@@ -134,6 +137,22 @@ func hasModernMatcher(query url.Values) bool {
 
 // checkCompileBudget runs before compiling so an over-budget request compiles nothing.
 func (h *Hub) checkCompileBudget(query url.Values, deprecated bool) error {
+	var urlPatternBytes int
+
+	for _, pattern := range query[paramMatch+"_"+string(MatcherTypeURLPattern)] {
+		if err := validateMatcherValue(pattern); err != nil {
+			return err
+		}
+
+		if urlPatternBytes += len(pattern); urlPatternBytes > maxRequestURLPatternBytes {
+			return errMatcherBudgetExceeded
+		}
+	}
+
+	if !deprecated {
+		return nil
+	}
+
 	var total uint64
 
 	add := func(pattern string, weight uint64) error {
@@ -152,18 +171,6 @@ func (h *Hub) checkCompileBudget(query url.Values, deprecated bool) error {
 
 		total += weight
 
-		return nil
-	}
-
-	baseWeight := uint64(len(h.topicMatcherStore.base()))
-
-	for _, pattern := range query[paramMatch+"_"+string(MatcherTypeURLPattern)] {
-		if err := add(pattern, baseWeight+urlPatternWeight(pattern)); err != nil {
-			return err
-		}
-	}
-
-	if !deprecated {
 		return nil
 	}
 

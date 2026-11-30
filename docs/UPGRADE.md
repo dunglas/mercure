@@ -5,6 +5,16 @@ description: "Migrate Mercure 0.x to 1.0: topic matchers, OAuth 2.0 tokens, issu
 
 # Mercure upgrade guide
 
+## 1.1.7
+
+URL Patterns are restricted:
+
+- Regexp groups whose cost can grow faster than their length are refused: Unicode classes (`\p{L}`), flags such as `(?i)`, anchors, counted repetitions above 16, ranges such as `\d{2,4}`, and alternations or repetitions nested in a counted repetition. Common groups such as `:id(\d+)`, `:type(news|alerts)` or `([0-9a-f]{8})` still work. Write `\d\d\d?\d?` instead of `\d{2,4}`. See [Topics and matchers](concepts/topics-and-matchers.md) for the accepted syntax, which may change in future releases.
+- The URL Patterns of one subscribe request may total 8 KiB: two patterns of the maximum length, or 100 patterns of about 80 bytes.
+- The URL Patterns one access token grants for subscribing, and those it grants for publishing, have the same budget each, in authorization details or, in compatibility mode, in the `mercure` claim.
+
+A subscribe request carrying a refused pattern, or over the budget, gets a `400`. A token granting one, or over the budget, is rejected with `401`.
+
 ## 1.1.4
 
 In compatibility mode, a subscribe request may carry `last_event_id` beside 0.x parameters again, as in 1.0 to 1.1.2: 1.1.3 rejected it with a `400`. The hub logs a deprecation notice; switch these clients from `topic` to `match`. Mixing 0.x parameters with `match` or `match_*` still gets a `400`.

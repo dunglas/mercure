@@ -6,7 +6,6 @@ import (
 	"math"
 	"net/url"
 	"regexp"
-	"regexp/syntax"
 	"slices"
 	"strings"
 
@@ -32,17 +31,13 @@ func matchCacheEntryWeight(k matchCacheKey, _ bool) uint32 {
 	return uint32(min(uint64(weight), math.MaxUint32))
 }
 
-// Heap upper bounds measured with runtime.MemStats; (a{1000}) compiles to 1000 copies, so length alone is unsafe.
+// Heap upper bounds measured with runtime.MemStats; (a{1000}) compiles to 1000 copies, so length alone is unsafe for regexps.
 const (
 	urlPatternOverhead   = 8 << 10 // One compiled regexp per URL component.
-	urlPatternByteWeight = 256
-	regexpInstWeight     = 64
-	regexpRuneWeight     = 16
+	urlPatternByteWeight = 720
 )
 
 const maxURLPatternWeight = 2 << 20
-
-var errURLPatternTooComplex = errors.New("pattern too complex")
 
 // compiled carries its weight so it is estimated once, before deciding whether to cache.
 type compiled[T any] struct {
@@ -54,87 +49,10 @@ func compiledWeight[T any](_ string, c compiled[T]) uint32 {
 	return c.weight
 }
 
-func regexpWeight(re *syntax.Regexp) uint64 {
-	insts, runes := regexpSize(re)
-
-	return insts*regexpInstWeight + runes*regexpRuneWeight
-}
-
-// One-pass regexps copy rune tables for repeated instructions.
-func regexpSize(re *syntax.Regexp) (insts, runes uint64) {
-	runes = uint64(len(re.Rune))
-
-	var sub uint64
-
-	for _, s := range re.Sub {
-		i, r := regexpSize(s)
-		sub += i
-		runes += r
-	}
-
-	switch {
-	case re.Op == syntax.OpLiteral:
-		insts = uint64(len(re.Rune))
-	case re.Op == syntax.OpRepeat && re.Max >= 0:
-		insts = uint64(re.Max) * (sub + 1)
-		runes *= uint64(re.Max)
-	case re.Op == syntax.OpRepeat && re.Min > 0:
-		insts = 1 + uint64(re.Min)*sub
-		runes *= uint64(re.Min)
-	default:
-		insts = 2 + sub + uint64(len(re.Sub))
-	}
-
-	return max(1, insts), runes
-}
-
-// urlPatternWeight reparses regexp groups because urlpattern does not expose its compiled regexps.
+// urlPatternWeight bounds the bytes a pattern retains from its length alone,
+// which holds for untrusted patterns (at most 655 B per byte measured).
 func urlPatternWeight(pattern string) uint64 {
-	weight := urlPatternOverhead + uint64(len(pattern))*urlPatternByteWeight
-
-	for _, group := range urlPatternRegexpGroups(pattern) {
-		re, err := syntax.Parse(group, syntax.Perl)
-		if err != nil {
-			return math.MaxUint32
-		}
-
-		// A repeated group appears twice in the generated regexp.
-		weight += 2 * regexpWeight(re)
-	}
-
-	return weight
-}
-
-// urlPatternRegexpGroups delimits regexp groups as the URL Pattern tokenizer does.
-func urlPatternRegexpGroups(pattern string) []string {
-	var groups []string
-
-	for i := 0; i < len(pattern); i++ {
-		switch pattern[i] {
-		case '\\':
-			i++
-		case '(':
-			start, depth := i+1, 1
-
-		group:
-			for i = start; i < len(pattern); i++ {
-				switch pattern[i] {
-				case '\\':
-					i++
-				case '(':
-					depth++
-				case ')':
-					if depth--; depth == 0 {
-						break group
-					}
-				}
-			}
-
-			groups = append(groups, pattern[start:min(i, len(pattern))])
-		}
-	}
-
-	return groups
+	return urlPatternOverhead + uint64(len(pattern))*urlPatternByteWeight
 }
 
 // topicsKeySeparator joins the topics of an update into a single cache-key
@@ -301,6 +219,32 @@ func (tms *TopicMatcherStore) validatePattern(m TopicMatcher) error {
 // matches dispatches matching per matcher type, caching results of
 // non-trivial matchers per (type, pattern, topic-set).
 func (tms *TopicMatcherStore) matches(topics []string, m TopicMatcher) bool {
+	return tms.matchesCompiled(topics, m, compiledMatcher{})
+}
+
+// compiledMatcher holds the compiled program of a URL Pattern or URI Template matcher.
+type compiledMatcher struct {
+	urlPattern *urlpattern.URLPattern
+	template   *regexp.Regexp
+}
+
+// compile returns the compiled program of m and the bytes it may retain, or false when m has none.
+func (tms *TopicMatcherStore) compile(m TopicMatcher) (compiledMatcher, uint64, bool) {
+	switch m.Type {
+	case MatcherTypeURLPattern:
+		if p, err := tms.getOrCompileURLPattern(m.Pattern); err == nil {
+			return compiledMatcher{urlPattern: p}, uint64(len(tms.base())) + urlPatternWeight(m.Pattern), true
+		}
+	case deprecatedMatcherTypeName:
+		return tms.compileDeprecated(m.Pattern)
+	case MatcherTypeExact:
+	}
+
+	return compiledMatcher{}, 0, false
+}
+
+// matchesCompiled evaluates m using c when present instead of hitting the compiled-pattern caches.
+func (tms *TopicMatcherStore) matchesCompiled(topics []string, m TopicMatcher, c compiledMatcher) bool {
 	// "*" is the reserved wildcard: it matches every topic regardless of
 	// matcher type, so a topic literally equal to "*" is not addressable.
 	if m.Pattern == "*" {
@@ -312,9 +256,11 @@ func (tms *TopicMatcherStore) matches(topics []string, m TopicMatcher) bool {
 		// Exact matching is so fast it doesn't need caching.
 		return slices.Contains(topics, m.Pattern)
 	case MatcherTypeURLPattern:
-		return tms.cachedMatch(topics, m, tms.matchURLPattern)
+		return tms.cachedMatch(topics, m, func(ts []string, pattern string) bool {
+			return tms.matchURLPattern(ts, pattern, c.urlPattern)
+		})
 	case deprecatedMatcherTypeName:
-		return tms.matchDeprecated(topics, m)
+		return tms.matchDeprecated(topics, m, c.template)
 	default:
 		return false
 	}
@@ -342,10 +288,13 @@ func (tms *TopicMatcherStore) cachedMatch(topics []string, m TopicMatcher, fn fu
 	return r
 }
 
-func (tms *TopicMatcherStore) matchURLPattern(topics []string, pattern string) bool {
-	p, err := tms.getOrCompileURLPattern(pattern)
-	if err != nil {
-		return false
+// matchURLPattern compiles pattern, or gets it from the cache, unless p is its program.
+func (tms *TopicMatcherStore) matchURLPattern(topics []string, pattern string, p *urlpattern.URLPattern) bool {
+	if p == nil {
+		var err error
+		if p, err = tms.getOrCompileURLPattern(pattern); err != nil {
+			return false
+		}
 	}
 
 	base := tms.base()
@@ -367,15 +316,12 @@ func (tms *TopicMatcherStore) getOrCompileURLPattern(pattern string) (*urlpatter
 		}
 	}
 
-	// Checked before compiling: the allocation itself is the amplification.
 	weight := uint64(len(base)) + urlPatternWeight(pattern)
-	if weight > maxURLPatternWeight {
-		return nil, fmt.Errorf("invalid URL pattern: %w", errURLPatternTooComplex)
-	}
 
-	// A nil Options keeps ignoreCase disabled, as mandated by the protocol.
-	// The compiled pattern keeps slices of its input, such as group names.
-	p, err := urlpattern.New(strings.Clone(pattern), base, nil)
+	// ignoreCase stays disabled, as mandated by the protocol. Untrusted refuses
+	// long patterns and costly regexp groups before compiling them. The
+	// compiled pattern keeps slices of its input, such as group names.
+	p, err := urlpattern.New(strings.Clone(pattern), base, &urlpattern.Options{Untrusted: true})
 	if err != nil {
 		return nil, fmt.Errorf("invalid URL pattern: %w", err)
 	}

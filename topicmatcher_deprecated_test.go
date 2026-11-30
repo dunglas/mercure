@@ -3,6 +3,7 @@
 package mercure
 
 import (
+	"regexp/syntax"
 	"strconv"
 	"strings"
 	"testing"
@@ -106,8 +107,20 @@ func TestURITemplateTooComplexRejectedBeforeCompiling(t *testing.T) {
 	r, cached := tms.templateCache.GetIfPresent(pattern)
 	require.True(t, cached, "the refusal is cached like failed compilations")
 	assert.Nil(t, r.value)
-	assert.False(t, tms.matchDeprecated([]string{"/x"}, deprecatedMatcher(pattern)))
-	assert.True(t, tms.matchDeprecated([]string{pattern}, deprecatedMatcher(pattern)), "exact comparison still applies")
+	assert.False(t, tms.matchDeprecated([]string{"/x"}, deprecatedMatcher(pattern), nil))
+	assert.True(t, tms.matchDeprecated([]string{pattern}, deprecatedMatcher(pattern), nil), "exact comparison still applies")
+}
+
+func TestRegexpWeightCountsRepeatedRuneTables(t *testing.T) {
+	t.Parallel()
+
+	for _, pattern := range []string{`\pL{100}`, `\pL{100,}`} {
+		re, err := syntax.Parse(pattern, syntax.Perl)
+		require.NoError(t, err)
+
+		_, runes := regexpSize(re)
+		assert.GreaterOrEqual(t, runes, uint64(100*len(re.Sub[0].Rune)), pattern)
+	}
 }
 
 func TestTemplateCacheDoesNotRetainItsInput(t *testing.T) {

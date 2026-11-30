@@ -56,22 +56,20 @@ url.searchParams.append(
   "match_urlpattern",
   "https://example.com/users/:id/orders",
 );
-url.searchParams.append(
-  "match_urlpattern",
-  "https://example.com/feed/:type(news|alerts)",
-);
 ```
 
 URL Patterns understand:
 
 - Named groups: `:id`
 - Wildcards: `*`
-- Regular expression constraints inside groups: `:type(news|alerts)`
+- Regular expression constraints inside groups, within limits (see below): `:type(news|alerts)`
 - Optional segments: `/items{/:tail}?`
 
 Patterns can be **absolute** (`https://example.com/...`) or **relative** to the hub URL (`/.well-known/mercure/subscriptions/:match_type/:match/:subscriber`). Relative patterns are resolved against the hub's base URL (a `resource_identifier` ending in `/.well-known/mercure`, otherwise a synthetic base) and are useful for [subscribing to subscription events](active-subscriptions.md), where the hub itself is the publisher. Matching is case-sensitive; `ignoreCase` is never enabled.
 
 A topic matches a URL Pattern if the URL Pattern accepts the topic string as a URL.
+
+Regexp groups such as `:id(\d+)` or `:type(news|alerts)` are accepted only when their cost grows linearly with their length: characters and written-out classes (including `\d`, `\w`, negated and non-ASCII classes), `.`, alternations, `*`, `+` and `?`, and exact or open-ended counted repetitions up to 16 (`\d{4}`, `[0-9a-f]{8}`, `.{3,}`) that do not contain alternations or other repetitions. Unicode classes (`\p{L}`), flags such as `(?i)`, anchors, larger counted repetitions and ranges such as `{2,4}` are refused: write `\d\d\d?\d?` instead of `\d{2,4}`. These rules may change in future releases. Subscribers and token issuers that need their patterns to work with any hub should avoid regexp groups.
 
 Test patterns in a browser that supports `URLPattern`: `new URLPattern("https://example.com/books/:id").test("https://example.com/books/42")`.
 
@@ -79,7 +77,7 @@ Test patterns in a browser that supports `URLPattern`: `new URLPattern("https://
 
 A subscription with several `match*` parameters is a logical OR. There is no way to express AND inside a single subscription.
 
-The hub also bounds URL Pattern compilation to an estimated 2 MiB per pattern and 8 MiB across a subscription request. Requests exceeding the aggregate budget receive `400 Bad Request` before any pattern is compiled. Exact matchers do not consume this budget. In 0.x-compatible mode, URI Templates passed as `topic=` count toward the same limits.
+The hub also bounds the URL Patterns of a subscription request to 8 KiB in total: two patterns of the maximum length (4,096 bytes), or 100 patterns of about 80 bytes. Requests exceeding this budget receive `400 Bad Request` before any pattern is compiled. The URL Patterns an access token grants for subscribing, and those it grants for publishing, have the same budget each; a token exceeding it is rejected with `401`. Exact matchers do not consume this budget. In 0.x-compatible mode, URI Templates passed as `topic=` keep their own limit of an estimated 8 MiB per request.
 
 ```javascript
 const url = new URL("https://hub.example.com/.well-known/mercure");

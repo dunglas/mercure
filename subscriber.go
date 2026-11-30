@@ -35,6 +35,9 @@ type Subscriber struct {
 	// deserialized object.
 	SubscriptionPayloads []any
 
+	// Compiled matchers kept per subscriber so cache eviction never forces recompilation on match.
+	subscribedPrograms, allowedPrivatePrograms []pinnedMatcher
+
 	logger            *slog.Logger
 	topicMatcherStore *TopicMatcherStore
 }
@@ -48,11 +51,11 @@ func NewSubscriber(logger *slog.Logger, topicMatcherStore *TopicMatcherStore) *S
 
 // MatchTopics checks if the current subscriber can access to at least one of the given topics.
 func (s *Subscriber) MatchTopics(topics []string, private bool) bool {
-	if !s.matchesAny(topics, s.SubscribedMatchers) {
+	if !s.matchesAny(topics, s.SubscribedMatchers, s.subscribedPrograms) {
 		return false
 	}
 
-	return !private || s.matchesAny(topics, s.AllowedPrivateMatchers)
+	return !private || s.matchesAny(topics, s.AllowedPrivateMatchers, s.allowedPrivatePrograms)
 }
 
 // Match checks if the current subscriber can receive the given update.
@@ -88,9 +91,16 @@ func (s *Subscriber) SetMatchers(subscribed, allowedPrivate []TopicMatcher) {
 	s.setMatchers(subscribed, allowedPrivate)
 }
 
-func (s *Subscriber) matchesAny(topics []string, matchers []TopicMatcher) bool {
-	for _, m := range matchers {
-		if s.topicMatcherStore.matches(topics, m) {
+func (s *Subscriber) matchesAny(topics []string, matchers []TopicMatcher, programs []pinnedMatcher) bool {
+	for i, m := range matchers {
+		var c compiledMatcher
+
+		// Exported matchers can be replaced directly without calling SetMatchers.
+		if i < len(programs) && programs[i].matcher == m {
+			c = programs[i].compiled
+		}
+
+		if s.topicMatcherStore.matchesCompiled(topics, m, c) {
 			return true
 		}
 	}
@@ -114,8 +124,49 @@ func logMatcherPatterns(matchers []TopicMatcher) []string {
 func (s *Subscriber) setMatchers(subscribed, allowedPrivate []TopicMatcher) {
 	s.SubscribedMatchers = subscribed
 	s.AllowedPrivateMatchers = allowedPrivate
+	s.subscribedPrograms = s.pinMatchers(subscribed)
+	s.allowedPrivatePrograms = s.pinMatchers(allowedPrivate)
 	s.recomputeEscapedMatchers()
 	s.resolveSubscriptionPayloads()
+}
+
+type pinnedMatcher struct {
+	matcher  TopicMatcher
+	compiled compiledMatcher
+}
+
+// pinMatchers compiles matchers for the subscriber to keep, up to the weight
+// of one request; unpinned matchers fall back to the shared caches.
+func (s *Subscriber) pinMatchers(matchers []TopicMatcher) []pinnedMatcher {
+	if s.topicMatcherStore == nil {
+		return nil
+	}
+
+	var (
+		programs []pinnedMatcher
+		total    uint64
+	)
+
+	for i, m := range matchers {
+		if m.Pattern == "*" {
+			continue
+		}
+
+		c, weight, ok := s.topicMatcherStore.compile(m)
+		if !ok || weight > maxRequestPatternWeight-total {
+			continue
+		}
+
+		total += weight
+
+		if programs == nil {
+			programs = make([]pinnedMatcher, len(matchers))
+		}
+
+		programs[i] = pinnedMatcher{matcher: m, compiled: c}
+	}
+
+	return programs
 }
 
 // recomputeEscapedMatchers builds the URL slug used in subscription IDs for

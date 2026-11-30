@@ -17,7 +17,8 @@ import (
 // case-sensitive comparison, then a URI Template fallback. It powers both the
 // v8 `topic=` query parameter and bare-string JWT claims when the hub is
 // compiled with the deprecated_topic build tag.
-func (tms *TopicMatcherStore) matchDeprecated(topics []string, m TopicMatcher) bool {
+// r is the regexp of the template when the caller keeps it, nil otherwise.
+func (tms *TopicMatcherStore) matchDeprecated(topics []string, m TopicMatcher, r *regexp.Regexp) bool {
 	if m.Type != deprecatedMatcherTypeName {
 		return false
 	}
@@ -26,7 +27,10 @@ func (tms *TopicMatcherStore) matchDeprecated(topics []string, m TopicMatcher) b
 		return true
 	}
 
-	r := tms.getRegexp(m.Pattern)
+	if r == nil {
+		r = tms.getRegexp(m.Pattern)
+	}
+
 	if r == nil {
 		return false
 	}
@@ -51,7 +55,43 @@ const (
 	uriTemplateOverhead    = 2 << 10
 	uriTemplateByteWeight  = 128
 	uriTemplateGroupWeight = 3 << 10 // One rune-class subexpression of the generated regexp.
+	regexpInstWeight       = 64
+	regexpRuneWeight       = 16
 )
+
+func regexpWeight(re *syntax.Regexp) uint64 {
+	insts, runes := regexpSize(re)
+
+	return insts*regexpInstWeight + runes*regexpRuneWeight
+}
+
+// One-pass regexps copy rune tables for repeated instructions.
+func regexpSize(re *syntax.Regexp) (insts, runes uint64) {
+	runes = uint64(len(re.Rune))
+
+	var sub uint64
+
+	for _, s := range re.Sub {
+		i, r := regexpSize(s)
+		sub += i
+		runes += r
+	}
+
+	switch {
+	case re.Op == syntax.OpLiteral:
+		insts = uint64(len(re.Rune))
+	case re.Op == syntax.OpRepeat && re.Max >= 0:
+		insts = uint64(re.Max) * (sub + 1)
+		runes *= uint64(re.Max)
+	case re.Op == syntax.OpRepeat && re.Min > 0:
+		insts = 1 + uint64(re.Min)*sub
+		runes *= uint64(re.Min)
+	default:
+		insts = 2 + sub + uint64(len(re.Sub))
+	}
+
+	return max(1, insts), runes
+}
 
 // templateCompileWeight is zero for selectors that compare exactly and are never compiled.
 func templateCompileWeight(pattern string) uint64 {
@@ -114,6 +154,16 @@ func (tms *TopicMatcherStore) validateDeprecated(pattern string) error {
 	}
 
 	return nil
+}
+
+// compileDeprecated returns the regexp of a v8 template selector and its estimated weight.
+func (tms *TopicMatcherStore) compileDeprecated(pattern string) (compiledMatcher, uint64, bool) {
+	r := tms.getRegexp(pattern)
+	if r == nil {
+		return compiledMatcher{}, 0, false
+	}
+
+	return compiledMatcher{template: r}, uriTemplateWeight(pattern), true
 }
 
 // getRegexp retrieves the regexp for this v8 template selector.

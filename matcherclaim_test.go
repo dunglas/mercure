@@ -134,3 +134,25 @@ func TestResolveMatcherClaims(t *testing.T) {
 	cs = []matcherClaim{{Type: MatcherTypeURLPattern, Pattern: "{unclosed"}}
 	assert.Error(t, resolveMatcherClaims(tms, cs, false))
 }
+
+func TestMatcherClaimsShareTheURLPatternBudget(t *testing.T) {
+	t.Parallel()
+
+	tms, err := NewTopicMatcherStore(DefaultTopicMatcherStoreCacheSize)
+	require.NoError(t, err)
+
+	claims := func(patterns []string) []matcherClaim {
+		c := make([]matcherClaim, len(patterns))
+		for i, p := range patterns {
+			c[i] = matcherClaim{TopicMatcher: urlPatternMatcher(p)}
+		}
+
+		return c
+	}
+
+	fits := maxRequestURLPatternBytes / maxPatternLength
+
+	require.ErrorIs(t, resolveMatcherClaims(tms, claims(maximalURLPatterns(fits+1)), false), errMatcherBudgetExceeded)
+	assert.Zero(t, tms.urlPatterns.EstimatedSize(), "over-budget claim must compile nothing")
+	require.NoError(t, resolveMatcherClaims(tms, claims(maximalURLPatterns(fits)), false))
+}

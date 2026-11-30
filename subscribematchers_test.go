@@ -63,10 +63,8 @@ func TestParseMatchersURLPatternAggregateBudget(t *testing.T) {
 	patterns := make([]string, maxMatcherCount)
 
 	for i := range patterns {
-		// Each pattern is valid and below the individual compilation limit.
+		// Each pattern is valid on its own.
 		patterns[i] = "https://example.com/" + strings.Repeat("a", maxPatternLength-22) + string(rune('A'+i))
-		weight := uint64(len(tms.base())) + urlPatternWeight(patterns[i])
-		require.Less(t, weight, uint64(maxURLPatternWeight))
 	}
 
 	_, err = h.parseMatchers(url.Values{"match_urlpattern": patterns}, false)

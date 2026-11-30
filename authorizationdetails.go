@@ -6,6 +6,7 @@ import (
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
+	"slices"
 )
 
 // Caps on the authorization_details claim, aligned with the subscribe query
@@ -172,7 +173,7 @@ type mercureAuthz struct {
 func validateAuthorizationDetails(tms *TopicMatcherStore, raw []authorizationDetail) (*mercureAuthz, error) {
 	authz := &mercureAuthz{}
 
-	var count, totalTopics int
+	var count, totalTopics, publishBytes, subscribeBytes, otherBytes int
 
 	for i := range raw {
 		if raw[i].Type != authorizationDetailTypeMercure {
@@ -184,12 +185,22 @@ func validateAuthorizationDetails(tms *TopicMatcherStore, raw []authorizationDet
 			return nil, fmt.Errorf("%w: too many mercure authorization details (max %d)", errInvalidAuthorizationDetail, maxMercureDetails)
 		}
 
-		// Bound the cumulative matcher count before validateMercureDetail
-		// compiles any pattern, so a token cannot force unbounded URL Pattern
-		// compilation regardless of how the topics are split across details.
+		// Bound the cumulative matcher count and URL Pattern bytes before
+		// compiling any pattern, so an over-budget token compiles nothing.
 		totalTopics += len(raw[i].Topics)
 		if totalTopics > maxDetailTopics {
 			return nil, fmt.Errorf("%w: too many topics across mercure authorization details (max %d)", errInvalidAuthorizationDetail, maxDetailTopics)
+		}
+
+		// A subscriber matches its granted URL Patterns against every update, as it does its subscribed ones.
+		if err := chargeURLPatternBytes(raw[i], &publishBytes, &subscribeBytes, &otherBytes); err != nil {
+			return nil, err
+		}
+	}
+
+	for i := range raw {
+		if raw[i].Type != authorizationDetailTypeMercure {
+			continue
 		}
 
 		vd, err := validateMercureDetail(tms, raw[i])
@@ -201,6 +212,40 @@ func validateAuthorizationDetails(tms *TopicMatcherStore, raw []authorizationDet
 	}
 
 	return authz, nil
+}
+
+// chargeURLPatternBytes adds the URL Patterns of d to the budget of each action
+// it grants, or to otherBytes when d carries only unrecognized actions.
+func chargeURLPatternBytes(d authorizationDetail, publishBytes, subscribeBytes, otherBytes *int) error {
+	var n int
+
+	for _, t := range d.Topics {
+		if t.Type == MatcherTypeURLPattern {
+			n += len(t.Pattern)
+		}
+	}
+
+	hasPub := slices.Contains(d.Actions, actionPublish)
+	hasSub := slices.Contains(d.Actions, actionSubscribe)
+
+	for _, spent := range []struct {
+		active bool
+		bytes  *int
+	}{
+		{hasPub, publishBytes},
+		{hasSub, subscribeBytes},
+		{!hasPub && !hasSub, otherBytes},
+	} {
+		if !spent.active {
+			continue
+		}
+
+		if *spent.bytes += n; *spent.bytes > maxRequestURLPatternBytes {
+			return fmt.Errorf("%w: %w", errInvalidAuthorizationDetail, errMatcherBudgetExceeded)
+		}
+	}
+
+	return nil
 }
 
 // validateProtocolMatcher enforces the wire constraints on a single topic

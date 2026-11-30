@@ -1,12 +1,12 @@
 package mercure
 
 import (
-	"regexp/syntax"
 	"strconv"
 	"strings"
 	"testing"
 	"unsafe"
 
+	urlpattern "github.com/dunglas/go-urlpattern"
 	"github.com/maypok86/otter/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -180,11 +180,11 @@ func TestURLPatternCacheBoundedByWeight(t *testing.T) {
 	require.NoError(t, err)
 
 	for i := range 20 {
-		pattern := "/" + strconv.Itoa(i) + strings.Repeat("/(a|b)*", 146)
+		pattern := "/" + strconv.Itoa(i) + strings.Repeat("/*", 300)
 		require.NoError(t, tms.validatePattern(urlPatternMatcher(pattern)))
 	}
 
-	// Counting entries would have retained all 20, some 2.6 MB under a 1 MB budget.
+	// Counting entries would have retained all 20, some 1.7 MB under a 1 MB budget.
 	assert.Less(t, tms.urlPatterns.EstimatedSize(), 20)
 	assert.LessOrEqual(t, compiledCacheWeight(tms.urlPatterns), tms.compiledCacheWeight)
 }
@@ -237,43 +237,22 @@ func TestCachesDoNotRetainTheirInput(t *testing.T) {
 	}
 }
 
-func TestURLPatternWeightExpandsRepetitions(t *testing.T) {
-	t.Parallel()
-
-	assert.Greater(t, urlPatternWeight("/(a{1000})"), uint64(1000*regexpInstWeight))
-	assert.Greater(t, urlPatternWeight(`/(\pL)`), urlPatternWeight("/(a)"))
-}
-
-func TestURLPatternRegexpGroups(t *testing.T) {
-	t.Parallel()
-
-	assert.Equal(t, []string{"a|b", `c(?:d\))`}, urlPatternRegexpGroups(`/\(x/(a|b)/:id(c(?:d\)))`))
-	assert.Empty(t, urlPatternRegexpGroups("/books/:id/*"))
-}
-
-func TestURLPatternTooComplexRejectedBeforeCompiling(t *testing.T) {
+func TestURLPatternCostlyRegexpGroupsRejectedBeforeCompiling(t *testing.T) {
 	t.Parallel()
 
 	tms, err := NewTopicMatcherStore(DefaultTopicMatcherStoreCacheSize)
 	require.NoError(t, err)
 
-	_, err = tms.getOrCompileURLPattern("https://example.com/" + strings.Repeat("(a{1000})", 400))
-	require.ErrorIs(t, err, errURLPatternTooComplex)
+	for _, pattern := range []string{"/(a{1000})", `/(\pL{120})`, `/(\d{2,4})`, `/((?:a+){4})`, `/((?:.|){16})`, `/((?:a1|b1){16})`} {
+		_, err = tms.getOrCompileURLPattern(pattern)
+		require.ErrorIs(t, err, urlpattern.ErrRegexpGroup, pattern)
+	}
+
+	for _, pattern := range []string{`/books/(\d+)`, `https://(foo|bar).example.com/*`, `/books/:id([0-9a-f]{8})`, "/books/:id/(.*)"} {
+		_, err = tms.getOrCompileURLPattern(pattern)
+		require.NoError(t, err, pattern)
+	}
 
 	_, err = tms.getOrCompileURLPattern("https://example.com/" + strings.Repeat("a", maxTopicLength-20))
 	require.NoError(t, err, "a plain pattern of the maximum topic length stays valid")
-}
-
-func TestRegexpWeightCountsRepeatedRuneTables(t *testing.T) {
-	t.Parallel()
-
-	for _, pattern := range []string{`\pL{100}`, `\pL{100,}`} {
-		re, err := syntax.Parse(pattern, syntax.Perl)
-		require.NoError(t, err)
-
-		_, runes := regexpSize(re)
-		assert.GreaterOrEqual(t, runes, uint64(100*len(re.Sub[0].Rune)), pattern)
-	}
-
-	assert.Greater(t, urlPatternWeight(`/(\pL{100})`), uint64(maxURLPatternWeight))
 }
