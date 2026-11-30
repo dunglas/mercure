@@ -327,12 +327,28 @@ canonicalization [@!RFC3986]; all other components are case-sensitive.
 A topic that cannot be parsed as a URL reference against the hub's URL cannot be matched by a
 URL pattern: hubs **MUST** treat its evaluation against any URL pattern as not matching.
 
-The URL Pattern Living Standard compiles patterns to regular expressions internally; crafted
-patterns can therefore trigger catastrophic backtracking. To mitigate denial-of-service attacks
-by clients submitting pathological patterns, hubs **MUST** either use a regular expression
-engine that guarantees linear-time matching (such as RE2 [@re2]) or enforce an
-implementation-defined evaluation cost or time limit. When such a limit is reached, the pattern
-**MUST** be treated as not matching and the evaluation **MUST** be aborted.
+The URL Pattern Living Standard compiles patterns to regular expressions internally. Crafted
+patterns can trigger catastrophic backtracking, compile to programs far larger than their text,
+and make every evaluation cost time proportional to the size of the compiled program and to the
+length of the topic. To mitigate denial-of-service attacks by clients submitting pathological
+patterns:
+
+*   Hubs **MUST** either use a regular expression engine that guarantees linear-time matching
+    (such as RE2 [@re2]) or enforce an implementation-defined evaluation cost or time limit.
+    When such a limit is reached, the pattern **MUST** be treated as not matching and the
+    evaluation **MUST** be aborted.
+*   Hubs **MUST** bound the compilation and evaluation cost of the URL patterns of a single
+    request or token, for example by limiting the total length of the patterns or the size of
+    their compiled form.
+*   Hubs **MAY** reject URL patterns that have regexp groups [@!urlpattern], as other
+    specifications evaluating less-trusted patterns require [@RFC9842], or only those whose
+    compiled size or evaluation cost can grow faster than their length (such as groups with
+    counted repetitions or Unicode classes), and patterns exceeding the limits above. Such
+    patterns are not valid for the `urlpattern` matcher type (see (#subscription) and
+    (#authorization-details)).
+
+Subscribers and token issuers **SHOULD NOT** use regexp groups in URL patterns, so that their
+patterns are accepted by every hub.
 
 URL patterns whose `protocol` component is a wildcard or capture group can match `data:`,
 `javascript:`, `file:`, and other potentially dangerous URI schemes. Topic strings are opaque
@@ -1772,9 +1788,12 @@ confidentiality requirements should account for this when designing their topic 
 ## URL-Pattern Denial of Service
 
 URL Pattern compiles internally to a regular expression. Naive implementations on engines such
-as PCRE are vulnerable to catastrophic backtracking. The mitigations required in (#url-pattern)
-— a linear-time engine (such as RE2 [@re2]) or a per-evaluation cost or time limit — bound this
-exposure.
+as PCRE are vulnerable to catastrophic backtracking. A linear-time engine (such as RE2 [@re2])
+removes backtracking, but not the rest of the cost: counted repetitions and Unicode classes in
+regexp groups make a short pattern compile to a large program, and since every update is matched
+against the patterns of every subscriber, evaluation cost grows with the size of the patterns,
+the length of the topics and the number of subscribers. The limits required in (#url-pattern),
+and rejecting or restricting regexp groups, bound this exposure.
 
 ## Payload Privacy
 
@@ -1797,7 +1816,8 @@ Absent limits on request and token size, malicious clients can exhaust hub resou
 implementation-defined limits described elsewhere in this document — on publish request body
 size, individual field length, the number of `topic` fields per publish request, the number of
 topic matcher query parameters per request, the number of Mercure authorization details and of
-entries in their `topics` arrays, individual pattern length, concurrent subscriptions per token,
+entries in their `topics` arrays, individual pattern length, the cost of the URL patterns of a
+request or token (see (#url-pattern)), concurrent subscriptions per token,
 and concurrent connections per client and in total (see (#subscription)) — bound this exposure.
 
 ## Hub Trust
