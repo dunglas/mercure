@@ -3034,3 +3034,30 @@ func TestSubscribeIncremental(t *testing.T) {
 
 	assert.Equal(t, "?1", w.Header().Get("Incremental"))
 }
+
+func TestSubscribeSendsNoConnectionHeader(t *testing.T) {
+	t.Parallel()
+
+	hub := createAnonymousDummy(t)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	req := httptest.NewRequest(http.MethodGet, defaultHubURL+"?match=https://example.com/foo", nil).WithContext(ctx)
+
+	w := &responseTester{
+		header:             http.Header{},
+		expectedStatusCode: http.StatusOK,
+		expectedBody:       ":\n",
+		tb:                 t,
+		cancel:             cancel,
+	}
+	hub.SubscribeHandler(w, req)
+
+	assert.Empty(t, w.Header().Values("Connection"))
+
+	head := httptest.NewRecorder()
+	hub.SubscribeHandler(head, httptest.NewRequest(http.MethodHead, defaultHubURL+"?match=https://example.com/foo", nil))
+
+	assert.Equal(t, http.StatusOK, head.Code)
+	assert.Equal(t, "text/event-stream", head.Header().Get("Content-Type"))
+	assert.Empty(t, head.Header().Values("Connection"))
+}
