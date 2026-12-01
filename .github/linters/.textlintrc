@@ -6,7 +6,8 @@
     "terminology": {
         "defaultTerms": true,
         "exclude": [
-          "(?<=(?:\\w+[^.?!])? )internet\\b(?! explorer)"
+          "(?<=(?:\\w+[^.?!])? )internet\\b(?! explorer)",
+          "regexp?(s)?"
         ]
     }
   }
