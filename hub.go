@@ -309,6 +309,8 @@ func WithPublicURLs(urls []string) Option {
 	}
 }
 
+var errInvalidOrigin = errors.New(`invalid origin, must be a URL having only a scheme, a host and optionally a port, "*" or "null"`)
+
 func validateOrigins(origins []string) error {
 	for _, origin := range origins {
 		switch origin {
@@ -317,14 +319,17 @@ func validateOrigins(origins []string) error {
 		}
 
 		u, err := url.Parse(origin)
-		if err != nil ||
-			!u.IsAbs() ||
+		if err != nil {
+			return fmt.Errorf("%w: %w", errInvalidOrigin, err)
+		}
+
+		if !u.IsAbs() ||
 			u.Opaque != "" ||
 			u.User != nil ||
 			u.Path != "" ||
 			u.RawQuery != "" ||
 			u.Fragment != "" {
-			return fmt.Errorf(`invalid origin, must be a URL having only a scheme, a host and optionally a port, "*" or "null": %w`, err)
+			return fmt.Errorf("%q: %w", origin, errInvalidOrigin)
 		}
 	}
 

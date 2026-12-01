@@ -298,11 +298,11 @@ func TestOriginsValidator(t *testing.T) {
 	}
 
 	for _, origins := range invalidOrigins {
-		o := WithPublishOrigins(origins)
-		require.Error(t, o(op), "no error while expected for %#v", origins)
-
-		o = WithCORSOrigins(origins)
-		require.Error(t, o(op), "no error while expected for %#v", origins)
+		for _, o := range []Option{WithPublishOrigins(origins), WithCORSOrigins(origins)} {
+			err := o(op)
+			require.ErrorIs(t, err, errInvalidOrigin, "%#v", origins)
+			assert.NotContains(t, err.Error(), "%!", "%#v", origins)
+		}
 	}
 }
 
