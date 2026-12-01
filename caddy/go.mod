@@ -13,7 +13,7 @@ require (
 	github.com/MicahParks/keyfunc/v3 v3.9.2
 	github.com/caddyserver/caddy/v2 v2.11.9
 	github.com/dunglas/go-urlpattern v1.2.0
-	github.com/dunglas/mercure v1.1.6
+	github.com/dunglas/mercure v1.1.7
 	github.com/dustin/go-humanize v1.1.0
 	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/spf13/cobra v1.10.2
