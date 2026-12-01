@@ -46,9 +46,10 @@ func (rc *responseController) setDispatchWriteDeadline(ctx context.Context) bool
 		return true
 	}
 
+	// Capping rather than skipping replaces the shorter deadline a previous update may have left.
 	deadline := time.Now().Add(rc.hub.dispatchTimeout)
 	if !rc.writeDeadline.IsZero() && deadline.After(rc.writeDeadline) {
-		return true
+		deadline = rc.writeDeadline
 	}
 
 	if err := rc.SetWriteDeadline(deadline); err != nil {
@@ -60,6 +61,35 @@ func (rc *responseController) setDispatchWriteDeadline(ctx context.Context) bool
 	}
 
 	return true
+}
+
+// pastWriteDeadline reports whether the write deadline, which may be the token
+// exp, has passed. The connection deadline cannot enforce it alone: a wrapping
+// writer (e.g. Caddy's) re-arms it before each write.
+func (rc *responseController) pastWriteDeadline() bool {
+	return !rc.writeDeadline.IsZero() && !time.Now().Before(rc.writeDeadline)
+}
+
+// interrupted reports whether a batch must end early so that the subscribe loop
+// handles a disconnection, a shutdown or a drain.
+func (rc *responseController) interrupted(ctx context.Context, hubCtxDoneC, drainC <-chan struct{}) bool {
+	if ctx.Err() != nil || (!rc.disconnectionTime.IsZero() && !time.Now().Before(rc.disconnectionTime)) {
+		return true
+	}
+
+	select {
+	case <-hubCtxDoneC:
+		return true
+	case <-drainC:
+		return true
+	default:
+		return false
+	}
+}
+
+// prepareWrite refuses to write past the write deadline and arms the dispatch deadline.
+func (rc *responseController) prepareWrite(ctx context.Context) bool {
+	return !rc.pastWriteDeadline() && rc.setDispatchWriteDeadline(ctx)
 }
 
 func (rc *responseController) setDefaultWriteDeadline(ctx context.Context) bool {
@@ -194,6 +224,9 @@ func (h *Hub) SubscribeHandler(w http.ResponseWriter, r *http.Request) {
 		drainC = h.drainCh
 	}
 
+	// Reads drainC when called: it becomes nil once the drain is handled.
+	interrupted := func() bool { return rc.interrupted(ctx, hubCtxDoneC, drainC) }
+
 	for {
 		select {
 		case <-hubCtxDoneC:
@@ -247,7 +280,7 @@ func (h *Hub) SubscribeHandler(w http.ResponseWriter, r *http.Request) {
 			// Cleanly close the HTTP connection before the write deadline to prevent client-side errors
 			return
 		case update, ok := <-s.Receive():
-			if !ok || !h.write(ctx, rc, newSerializedUpdate(update).event) {
+			if !ok || !h.writeUpdates(ctx, rc, s, update, interrupted, debugLevel) {
 				return
 			}
 
@@ -256,10 +289,6 @@ func (h *Hub) SubscribeHandler(w http.ResponseWriter, r *http.Request) {
 			// value, so Reset alone is enough: no Stop-and-drain dance.
 			if heartbeatTimer != nil {
 				heartbeatTimer.Reset(h.heartbeat)
-			}
-
-			if debugLevel {
-				rc.hub.logger.LogAttrs(ctx, slog.LevelDebug, "Update sent", slog.Any("update", update))
 			}
 		}
 	}
@@ -641,12 +670,7 @@ func (h *Hub) retrieveLastEventID(ctx context.Context, r *http.Request, query ur
 // Write sends the given string to the client.
 // It returns false if the subscriber has been disconnected (e.g. timeout).
 func (h *Hub) write(ctx context.Context, rc *responseController, data string) bool {
-	// The connection deadline cannot enforce exp alone: a wrapping writer (e.g. Caddy's) re-arms it before each write.
-	if !rc.writeDeadline.IsZero() && !time.Now().Before(rc.writeDeadline) {
-		return false
-	}
-
-	if !rc.setDispatchWriteDeadline(ctx) {
+	if !rc.prepareWrite(ctx) {
 		return false
 	}
 
@@ -660,6 +684,63 @@ func (h *Hub) write(ctx context.Context, rc *responseController, data string) bo
 	}
 
 	return rc.flush(ctx) && rc.setDefaultWriteDeadline(ctx)
+}
+
+// writeUpdates writes update and the updates already queued behind it, then
+// flushes once: flushing each event costs one write syscall per event and
+// subscriber, which dominates the CPU profile when updates fan out widely or
+// history is replayed. Updates queued later wait for the next batch, and the
+// batch ends early when interrupted reports a disconnection, shutdown or drain.
+// It returns false if the subscriber has been disconnected.
+func (h *Hub) writeUpdates(ctx context.Context, rc *responseController, s *LocalSubscriber, update *Update, interrupted func() bool, debugLevel bool) bool {
+	queued := len(s.Receive())
+
+	if !h.writeUpdate(ctx, rc, update, debugLevel) {
+		return false
+	}
+
+	for range queued {
+		if interrupted() {
+			break
+		}
+
+		u, ok := <-s.Receive()
+		if !ok {
+			// Deliver what was written before the disconnection.
+			rc.flush(ctx)
+
+			return false
+		}
+
+		if !h.writeUpdate(ctx, rc, u, debugLevel) {
+			return false
+		}
+	}
+
+	// The flush stays under the last update's dispatch deadline.
+	return !rc.pastWriteDeadline() && rc.flush(ctx) && rc.setDefaultWriteDeadline(ctx)
+}
+
+// writeUpdate checks the deadlines before each update, as the buffered writer
+// may hit the socket while writing any of them and a batch may outlast exp.
+func (h *Hub) writeUpdate(ctx context.Context, rc *responseController, update *Update, debugLevel bool) bool {
+	event := []byte(newSerializedUpdate(update).event)
+
+	if !rc.prepareWrite(ctx) {
+		return false
+	}
+
+	if _, err := rc.rw.Write(event); err != nil { //nolint:gosec // text/event-stream is never rendered as HTML
+		h.handleWriterError(ctx, err, "Error while writing update")
+
+		return false
+	}
+
+	if debugLevel {
+		h.logger.LogAttrs(ctx, slog.LevelDebug, "Update sent", slog.Any("update", update))
+	}
+
+	return true
 }
 
 func (h *Hub) shutdown(ctx context.Context, s *LocalSubscriber) {

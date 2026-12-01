@@ -984,6 +984,55 @@ func TestSendMissedEvents(t *testing.T) {
 	})
 }
 
+// flushRecorder records the body sent so far at each flush.
+type flushRecorder struct {
+	*httptest.ResponseRecorder
+
+	flushes  []string
+	expected string
+	cancel   context.CancelFunc
+}
+
+func (r *flushRecorder) SetWriteDeadline(time.Time) error {
+	return nil
+}
+
+func (r *flushRecorder) Flush() {
+	r.flushes = append(r.flushes, r.Body.String())
+
+	if r.Body.String() == r.expected {
+		r.cancel()
+	}
+}
+
+func TestSubscribeCoalescesQueuedUpdates(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		transport := createBoltTransport(t, 0, 0)
+		hub := createAnonymousDummy(t, WithLogger(transport.logger), WithTransport(transport))
+
+		for _, id := range []string{"a", "b", "c"} {
+			require.NoError(t, transport.Dispatch(t.Context(), &Update{
+				Topics: []string{"https://example.com/foos/" + id},
+				ID:     id,
+				Data:   id,
+			}))
+		}
+
+		ctx, cancel := context.WithCancel(t.Context())
+		req := httptest.NewRequest(http.MethodGet, defaultHubURL+"?match_urlpattern=https://example.com/foos/:id&last_event_id=earliest", nil).WithContext(ctx)
+
+		const body = ":\nid: a\ndata: a\n\nid: b\ndata: b\n\nid: c\ndata: c\n\n"
+
+		w := &flushRecorder{ResponseRecorder: httptest.NewRecorder(), expected: body, cancel: cancel}
+		hub.SubscribeHandler(w, req)
+
+		// The replayed updates are queued when the stream starts: one flush sends them all.
+		assert.Equal(t, []string{":\n", body}, w.flushes)
+	})
+}
+
 // 1.x clients served by a hub in compatibility mode get only the 1.x field.
 func TestSendMissedEventsModernClientInCompatMode(t *testing.T) {
 	t.Parallel()
@@ -2154,6 +2203,97 @@ func TestBlockedWriteEndsByTokenExpiry(t *testing.T) {
 		assert.False(t, w.failedAt.IsZero())
 		assert.False(t, w.failedAt.After(exp))
 	})
+}
+
+// A batch of queued updates must not share one dispatch timeout: a subscriber
+// reading slowly but steadily would otherwise be cut off by a long batch.
+func TestWriteUpdatesArmsDispatchDeadlinePerUpdate(t *testing.T) {
+	t.Parallel()
+
+	h := &Hub{opt: &opt{writeTimeout: 0, dispatchTimeout: time.Second}}
+	w := &deadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
+	s := NewLocalSubscriber("", slog.Default(), &TopicMatcherStore{})
+	rc := h.newResponseController(w, s)
+
+	for _, id := range []string{"b", "c"} {
+		s.out <- &Update{ID: id, Data: id}
+	}
+
+	require.True(t, h.writeUpdates(t.Context(), rc, s, &Update{ID: "a", Data: "a"}, func() bool { return false }, false))
+
+	assert.Equal(t, "id: a\ndata: a\n\nid: b\ndata: b\n\nid: c\ndata: c\n\n", w.Body.String())
+	assert.Empty(t, s.out)
+	// One dispatch deadline per update, the flush keeping the last one, then the default deadline.
+	require.Len(t, w.deadlines, 4)
+	assert.True(t, w.deadlines[3].IsZero())
+}
+
+// A batch must stop at the write deadline, which may be the token exp.
+func TestWriteUpdatesRefusedPastWriteDeadline(t *testing.T) {
+	t.Parallel()
+
+	h := &Hub{opt: &opt{writeTimeout: 0, dispatchTimeout: time.Second}}
+	w := &deadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
+	s := NewLocalSubscriber("", slog.Default(), &TopicMatcherStore{})
+	rc := h.newResponseController(w, s)
+	rc.writeDeadline = time.Now().Add(-time.Millisecond)
+
+	s.out <- &Update{ID: "b", Data: "b"}
+
+	assert.False(t, h.writeUpdates(t.Context(), rc, s, &Update{ID: "a", Data: "a"}, func() bool { return false }, false))
+	assert.Empty(t, w.Body.String())
+}
+
+// Near the write deadline, a dispatch deadline is capped at it rather than
+// skipped, which would leave a previous update's shorter deadline armed.
+func TestDispatchWriteDeadlineCappedAtWriteDeadline(t *testing.T) {
+	t.Parallel()
+
+	h := &Hub{opt: &opt{writeTimeout: 0, dispatchTimeout: time.Second}}
+	w := &deadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
+	rc := h.newResponseController(w, &LocalSubscriber{})
+	rc.writeDeadline = time.Now().Add(100 * time.Millisecond)
+
+	require.True(t, rc.setDispatchWriteDeadline(t.Context()))
+	assert.Equal(t, []time.Time{rc.writeDeadline}, w.deadlines)
+}
+
+// An interrupted batch leaves the remaining updates queued for the next one.
+func TestWriteUpdatesInterrupted(t *testing.T) {
+	t.Parallel()
+
+	h := &Hub{opt: &opt{writeTimeout: 0, dispatchTimeout: time.Second}}
+	w := &deadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
+	s := NewLocalSubscriber("", slog.Default(), &TopicMatcherStore{})
+	rc := h.newResponseController(w, s)
+
+	s.out <- &Update{ID: "b", Data: "b"}
+
+	require.True(t, h.writeUpdates(t.Context(), rc, s, &Update{ID: "a", Data: "a"}, func() bool { return true }, false))
+	assert.Equal(t, "id: a\ndata: a\n\n", w.Body.String())
+	assert.Len(t, s.out, 1)
+}
+
+func TestResponseControllerInterrupted(t *testing.T) {
+	t.Parallel()
+
+	closed := make(chan struct{})
+	close(closed)
+
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	rc := &responseController{}
+	assert.False(t, rc.interrupted(t.Context(), nil, nil))
+	assert.True(t, rc.interrupted(canceled, nil, nil))
+	assert.True(t, rc.interrupted(t.Context(), closed, nil))
+	assert.True(t, rc.interrupted(t.Context(), nil, closed))
+
+	rc.disconnectionTime = time.Now().Add(time.Hour)
+	assert.False(t, rc.interrupted(t.Context(), nil, nil))
+
+	rc.disconnectionTime = time.Now().Add(-time.Millisecond)
+	assert.True(t, rc.interrupted(t.Context(), nil, nil))
 }
 
 // refusingTransport records dispatched updates and removed subscribers and
