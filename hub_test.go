@@ -504,6 +504,22 @@ func TestNewHubWarnsShortHMACKey(t *testing.T) {
 	assert.NotContains(t, logs, "short\"")
 }
 
+// Listing "null" stays allowed for file:// apps, but the operator is told what it opens.
+func TestNewHubWarnsNullPublishOrigin(t *testing.T) {
+	t.Parallel()
+
+	for origins, warned := range map[string]bool{
+		"https://app.example.com null": true,
+		"https://app.example.com":      false,
+	} {
+		var buf bytes.Buffer
+
+		_, err := NewHub(t.Context(), WithPublishOrigins(strings.Fields(origins)), WithLogger(slog.New(slog.NewJSONHandler(&buf, nil))))
+		require.NoError(t, err)
+		assert.Equal(t, warned, strings.Contains(buf.String(), `The \"null\" publish origin`), origins)
+	}
+}
+
 // A token-validating hub in modern mode now accepts several issuers, each with
 // its own key material.
 func TestNewHubAcceptsMultipleIssuers(t *testing.T) {

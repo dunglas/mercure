@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -612,6 +613,10 @@ func NewHub(ctx context.Context, options ...Option) (*Hub, error) {
 	for _, k := range opt.shortHMACKeys {
 		opt.logger.LogAttrs(ctx, slog.LevelWarn, "The HMAC key is shorter than the hash output (RFC 7518 §3.2), which weakens token signatures: use a longer random secret.",
 			slog.String("issuer", k.issuer), slog.String("role", k.role), slog.Int("min_length", k.minLen))
+	}
+
+	if slices.Contains(opt.publishOrigins, "null") {
+		opt.logger.LogAttrs(ctx, slog.LevelWarn, `The "null" publish origin lets any site publish with a user's cookie: browsers send it for sandboxed iframes, data: URLs and local files.`)
 	}
 
 	if opt.topicMatcherStore == nil {
