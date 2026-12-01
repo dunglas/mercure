@@ -1,9 +1,50 @@
-import { test, expect } from "@playwright/test";
-import { randomBytes } from "crypto";
+import { test, expect, type Page } from "@playwright/test";
+import { createHmac, randomBytes, randomUUID } from "crypto";
+
+const HUB_URL =
+  process.env.BASE_URL ?? "https://localhost/.well-known/mercure";
+const JWT_ISSUER = process.env.JWT_ISSUER ?? new URL(HUB_URL).origin;
+const JWT_SECRET =
+  process.env.JWT_SECRET ?? "!ChangeThisMercureHubJWTSecretKey!";
 
 function randomString() {
   return randomBytes(20).toString("hex");
 }
+
+function base64url(input: string | Buffer) {
+  return Buffer.from(input).toString("base64url");
+}
+
+// RFC 9068 access token (typ at+jwt, aud the hub resource identifier, iss
+// the trusted issuer) granting publish and subscribe on every topic.
+function accessToken() {
+  const header = base64url(JSON.stringify({ alg: "HS256", typ: "at+jwt" }));
+  const payload = base64url(
+    JSON.stringify({
+      iss: JWT_ISSUER,
+      aud: HUB_URL,
+      sub: `urn:uuid:${randomUUID()}`,
+      client_id: JWT_ISSUER,
+      iat: Math.floor(Date.now() / 1000),
+      exp: Math.floor(Date.now() / 1000) + 3600,
+      jti: `urn:uuid:${randomUUID()}`,
+      authorization_details: [
+        {
+          type: "https://mercure.rocks/authorization-detail",
+          actions: ["publish", "subscribe"],
+          topics: [{ match: "*" }],
+        },
+      ],
+    }),
+  );
+  const signature = createHmac("sha256", JWT_SECRET)
+    .update(`${header}.${payload}`)
+    .digest("base64url");
+
+  return `${header}.${payload}.${signature}`;
+}
+
+const hubPath = new URL(HUB_URL).pathname;
 
 test.beforeEach(async ({ page }) => await page.goto("/"));
 
@@ -31,6 +72,12 @@ test.describe("Publish update", () => {
       mustBeReceived: true,
       updateTopics: [randomStrings[2]],
       topicSelectors: ["foo", randomStrings[2]],
+    },
+    {
+      name: "alternate topic",
+      mustBeReceived: true,
+      updateTopics: [randomStrings[1], randomStrings[5]],
+      topicSelectors: [randomStrings[5]],
     },
     {
       name: "URI",
@@ -92,7 +139,7 @@ test.describe("Publish update", () => {
       data.updateID = `id-${JSON.stringify(data.updateTopics)}`;
 
       const { received, contentType, status, body } = await page.evaluate(
-        async (data) => {
+        async ({ data, hubPath, token }) => {
           const receivedResult = Symbol("received");
           const notReceivedResult = Symbol("not received");
 
@@ -110,7 +157,7 @@ test.describe("Publish update", () => {
             setTimeout(resolve, 2000, notReceivedResult),
           );
 
-          const url = new window.URL("/.well-known/mercure", window.origin);
+          const url = new window.URL(hubPath, window.origin);
           // The `match` query parameter selects exact matching;
           // `match_urlpattern` selects the URL Pattern matcher. Selectors
           // carrying a `:param` placeholder go through the latter.
@@ -161,15 +208,9 @@ test.describe("Publish update", () => {
           await ready; // Wait for the EventSource to be ready
 
           console.log(`Creating POST request: ${event.toString()}`);
-          const resp = await fetch(`/.well-known/mercure`, {
+          const resp = await fetch(hubPath, {
             method: "POST",
-            headers: {
-              // RFC 9068 access token (typ at+jwt, aud the hub resource
-              // identifier, iss the trusted issuer) granting publish and
-              // subscribe on every topic via an authorization_details claim.
-              Authorization:
-                "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6ImF0K2p3dCJ9.eyJhdWQiOiJodHRwczovL2xvY2FsaG9zdC8ud2VsbC1rbm93bi9tZXJjdXJlIiwiaXNzIjoiaHR0cHM6Ly9sb2NhbGhvc3QiLCJhdXRob3JpemF0aW9uX2RldGFpbHMiOlt7InR5cGUiOiJodHRwczovL21lcmN1cmUucm9ja3MvYXV0aG9yaXphdGlvbi1kZXRhaWwiLCJhY3Rpb25zIjpbInB1Ymxpc2giXSwidG9waWNzIjpbeyJtYXRjaCI6IioifV19LHsidHlwZSI6Imh0dHBzOi8vbWVyY3VyZS5yb2Nrcy9hdXRob3JpemF0aW9uLWRldGFpbCIsImFjdGlvbnMiOlsic3Vic2NyaWJlIl0sInRvcGljcyI6W3sibWF0Y2giOiIqIn1dfV0sImV4cCI6NDEwMjQ0NDgwMH0.z_S8IP5WZsCK8h3pcq0PB5zvJE0OdTrGA70khAYJQy4",
-            },
+            headers: { Authorization: `Bearer ${token}` },
             body: event,
           });
 
@@ -188,12 +229,13 @@ test.describe("Publish update", () => {
               };
 
             case notReceivedResult:
+              es.close();
               return {
                 received: false,
               };
           }
         },
-        data,
+        { data, hubPath, token: accessToken() },
       );
 
       expect(received).toBe(data.mustBeReceived);
@@ -205,4 +247,121 @@ test.describe("Publish update", () => {
       }
     });
   }
+});
+
+async function postUpdate(page: Page, body: string, token?: string) {
+  return page.evaluate(
+    async ({ hubPath, body, token }) => {
+      const resp = await fetch(hubPath, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/x-www-form-urlencoded",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body,
+      });
+
+      return {
+        status: resp.status,
+        wwwAuthenticate: resp.headers.get("WWW-Authenticate"),
+      };
+    },
+    { hubPath, body, token },
+  );
+}
+
+test.describe("Reject invalid publications", () => {
+  const invalid: [string, string][] = [
+    ["missing topic", "data=foo"],
+    ["wildcard topic", "topic=*"],
+    ["reserved namespace", `topic=${encodeURIComponent(`${hubPath}/subscriptions/exact/a/b`)}`],
+    [
+      "absolute reserved namespace",
+      `topic=${encodeURIComponent(new URL(`${hubPath}/x`, HUB_URL).href)}`,
+    ],
+    ["percent-encoded reserved namespace", `topic=${encodeURIComponent(hubPath.replace(/e$/, "%65"))}`],
+    ["control character in topic", "topic=a%0Ab"],
+    ["reserved mercure type", "topic=a&type=mercure"],
+    ["reserved earliest id", "topic=a&id=earliest"],
+    ["fragment id", "topic=a&id=%23foo"],
+    ["non-digit retry", "topic=a&retry=1s"],
+  ];
+
+  for (const [name, body] of invalid) {
+    test(name, async ({ page }) => {
+      const { status } = await postUpdate(page, body, accessToken());
+      expect(status).toBe(400);
+    });
+  }
+
+  test("missing token", async ({ page }) => {
+    const { status, wwwAuthenticate } = await postUpdate(page, "topic=a");
+    expect(status).toBe(401);
+    expect(wwwAuthenticate).toMatch(/^Bearer/i);
+    expect(wwwAuthenticate).not.toMatch(/error=/);
+  });
+
+  test("invalid token", async ({ page }) => {
+    const token = accessToken();
+    const { status, wwwAuthenticate } = await postUpdate(
+      page,
+      "topic=a",
+      `${token.slice(0, -4)}AAAA`,
+    );
+    expect(status).toBe(401);
+    expect(wwwAuthenticate).toMatch(/error="invalid_token"/);
+  });
+});
+
+test.describe("Reject invalid subscriptions", () => {
+  for (const query of ["", "matchfoo=a", "match_regex=a", "MATCH=a"]) {
+    test(`query "${query}"`, async ({ page }) => {
+      const status = await page.evaluate(
+        async ({ hubPath, query }) =>
+          (await fetch(`${hubPath}?${query}`)).status,
+        { hubPath, query },
+      );
+      expect(status).toBe(400);
+    });
+  }
+});
+
+test("reconciliation with last_event_id", async ({ page }) => {
+  test.skip(!process.env.CUSTOM_ID, "requires a hub honoring update IDs");
+
+  const topic = `https://example.net/reconciliation/${randomString()}`;
+  const [first, second] = [randomString(), randomString()];
+  const token = accessToken();
+
+  for (const id of [first, second]) {
+    const params = new URLSearchParams({ topic, id, data: id });
+    const { status } = await postUpdate(page, params.toString(), token);
+    expect(status).toBe(200);
+  }
+
+  const { data, lastEventId } = await page.evaluate(
+    async ({ hubPath, topic, first }) => {
+      const url = new URL(hubPath, window.origin);
+      url.searchParams.append("match", topic);
+      url.searchParams.append("last_event_id", first);
+
+      const resp = await fetch(url);
+      const lastEventId = resp.headers.get("Mercure-Last-Event-ID");
+      const reader = resp.body!.pipeThrough(new TextDecoderStream()).getReader();
+
+      let buffer = "";
+      while (!buffer.includes("data: ")) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += value;
+      }
+      await reader.cancel();
+
+      return { data: buffer.match(/^data: (.*)$/m)?.[1], lastEventId };
+    },
+    { hubPath, topic, first },
+  );
+
+  expect(lastEventId).toBe(first);
+  expect(data).toBe(second);
 });
