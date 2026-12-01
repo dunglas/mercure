@@ -7,6 +7,8 @@ description: "Migrate Mercure 0.x to 1.0: topic matchers, OAuth 2.0 tokens, issu
 
 ## 1.1.7
 
+### URL Patterns
+
 URL Patterns are restricted:
 
 - Regexp groups whose cost can grow faster than their length are refused: Unicode classes (`\p{L}`), flags such as `(?i)`, anchors, counted repetitions above 16, ranges such as `\d{2,4}`, and alternations or repetitions nested in a counted repetition. Common groups such as `:id(\d+)`, `:type(news|alerts)` or `([0-9a-f]{8})` still work. Write `\d\d\d?\d?` instead of `\d{2,4}`. See [Topics and matchers](concepts/topics-and-matchers.md) for the accepted syntax, which may change in future releases.
@@ -18,16 +20,18 @@ A subscribe request carrying a refused pattern, or over the budget, gets a `400`
 
 History replays test each stored update against every URL Pattern and URI Template of the subscription. A subscription with many of them replays fewer updates: at most 100,000 divided by their number (1,000 updates with 100 URL Patterns), and a `Last-Event-ID` further back is answered as unknown, with `earliest`. Exact matchers do not count.
 
+### Bolt history
+
 The Bolt transport now keeps the last 10,000 updates when `size` is unset, in the `transport bolt` block and in the deprecated `transport_url`. It kept everything before, but the hub only searched and replayed the last 10,000 events, so clients see no difference. Set `size 0` to keep an unlimited history. The first cleanup after the upgrade deletes the older updates in one write transaction, which can take a while on a large file. Bolt files never shrink: compact the file offline with `bbolt compact` to reclaim the space. `NewBoltTransport` still treats a size of 0 as unlimited; library users can pass `mercure.BoltDefaultSize`.
 
 In the Caddy module's Go API, `Bolt.Size` is now a `*uint64`: leave it `nil` for the default, or point it to `0` for an unlimited history.
 
-When subscription events are on, a subscribe request whose percent-encoded matchers add up to more than 16 KiB gets a `400`.
+### Subscriptions
 
+- When subscription events are on, a subscribe request whose percent-encoded matchers add up to more than 16 KiB gets a `400`.
 - A `HEAD` request to the subscription endpoint gets the status and event-stream header fields of a `GET`, but opens no subscription. Its response no longer carries `Mercure-Last-Event-ID`, nor `Last-Event-ID` in compatibility mode.
 - The content of a `GET` or `HEAD` subscription request now counts against `max_request_body_size`: larger content gets a `413`. The hub reads and discards it before authorizing the request.
-
-The hub streams subscription API responses (`/.well-known/mercure/subscriptions` and the paths below it) and applies the subscriber timeouts to them: it drops a client that reads nothing for `dispatch_timeout` (5s by default), and any response still being sent after `write_timeout` (600s by default).
+- The hub streams subscription API responses (`/.well-known/mercure/subscriptions` and the paths below it) and applies the subscriber timeouts to them: it drops a client that reads nothing for `dispatch_timeout` (5s by default), and any response still being sent after `write_timeout` (600s by default).
 
 ## 1.1.4
 
