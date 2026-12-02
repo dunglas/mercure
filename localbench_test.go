@@ -67,8 +67,11 @@ func subBenchLocalTransport(b *testing.B, topics, concurrency, matchPct int, tes
 		go func() {
 			for {
 				select {
-				case _, ok := <-subscribers[i].Receive():
-					if !ok {
+				case _, open := <-subscribers[i].Notify():
+					for _, ok := subscribers[i].Next(); ok; _, ok = subscribers[i].Next() { //nolint:revive
+					}
+
+					if !open {
 						return
 					}
 				case <-ctx.Done():

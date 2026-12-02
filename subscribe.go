@@ -285,8 +285,17 @@ func (h *Hub) SubscribeHandler(w http.ResponseWriter, r *http.Request) {
 		case <-disconnectionTimerC:
 			// Cleanly close the HTTP connection before the write deadline to prevent client-side errors
 			return
-		case update, ok := <-s.Receive():
-			if !ok || !h.writeUpdates(ctx, rc, s, update, interrupted, debugLevel) {
+		case _, open := <-s.Notify():
+			update, ok := s.Next()
+			if !ok {
+				if open {
+					continue
+				}
+
+				return
+			}
+
+			if !h.writeUpdates(ctx, rc, s, update, interrupted, debugLevel) {
 				return
 			}
 
@@ -697,9 +706,9 @@ func (h *Hub) write(ctx context.Context, rc *responseController, data string) bo
 // subscriber, which dominates the CPU profile when updates fan out widely or
 // history is replayed. Updates queued later wait for the next batch, and the
 // batch ends early when interrupted reports a disconnection, shutdown or drain.
-// It returns false if the subscriber has been disconnected.
+// It returns false if a write failed.
 func (h *Hub) writeUpdates(ctx context.Context, rc *responseController, s *LocalSubscriber, update *Update, interrupted func() bool, debugLevel bool) bool {
-	queued := len(s.Receive())
+	queued := s.Pending()
 
 	w := chunkWriter{hub: h, rc: rc, debugLevel: debugLevel}
 	defer w.release()
@@ -710,17 +719,14 @@ func (h *Hub) writeUpdates(ctx context.Context, rc *responseController, s *Local
 
 	for range queued {
 		if interrupted() {
+			s.renotify()
+
 			break
 		}
 
-		u, ok := <-s.Receive()
+		u, ok := s.Next()
 		if !ok {
-			// Deliver what was queued before the disconnection.
-			if w.write(ctx) {
-				rc.flush(ctx)
-			}
-
-			return false
+			break
 		}
 
 		if !w.add(ctx, u) {

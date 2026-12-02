@@ -104,7 +104,9 @@ func subBenchSubscriber(b *testing.B, topics, concurrency, matchPct int, testNam
 		go func() {
 			for {
 				select {
-				case <-s.out:
+				case <-s.Notify():
+					for _, ok := s.Next(); ok; _, ok = s.Next() { //nolint:revive
+					}
 				case <-ctx.Done():
 					return
 				}

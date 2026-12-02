@@ -697,7 +697,7 @@ func TestUnsubscribe(t *testing.T) {
 			hub.SubscribeHandler(newSubscribeRecorder(), req)
 			assert.Equal(t, 0, s.subscribers.Len())
 			s.subscribers.Walk(0, func(s *LocalSubscriber) bool {
-				_, ok := <-s.out
+				_, ok := <-s.Notify()
 				assert.False(t, ok)
 
 				return true
@@ -2222,7 +2222,7 @@ func TestWriteUpdatesArmsDispatchDeadlinePerChunk(t *testing.T) {
 	}
 
 	for _, u := range updates[1:] {
-		s.out <- u
+		require.True(t, s.Dispatch(t.Context(), u, true))
 	}
 
 	require.True(t, h.writeUpdates(t.Context(), rc, s, updates[0], func() bool { return false }, false))
@@ -2233,7 +2233,7 @@ func TestWriteUpdatesArmsDispatchDeadlinePerChunk(t *testing.T) {
 	}
 
 	assert.Equal(t, want.String(), w.Body.String())
-	assert.Empty(t, s.out)
+	assert.Zero(t, s.Pending())
 	// The first two updates fit in one chunk, the third starts another, then the default deadline.
 	require.Len(t, w.deadlines, 3)
 	assert.True(t, w.deadlines[2].IsZero())
@@ -2250,7 +2250,7 @@ func TestWriteUpdatesWritesLargeUpdateAlone(t *testing.T) {
 
 	large := &Update{ID: "b", Data: strings.Repeat("x", maxChunkSize)}
 	for _, u := range []*Update{large, {ID: "c", Data: "c"}} {
-		s.out <- u
+		require.True(t, s.Dispatch(t.Context(), u, true))
 	}
 
 	require.True(t, h.writeUpdates(t.Context(), rc, s, &Update{ID: "a", Data: "a"}, func() bool { return false }, false))
@@ -2285,7 +2285,7 @@ func TestWriteUpdatesLogsOutOfTheDispatchDeadline(t *testing.T) {
 	s := NewLocalSubscriber("", slog.Default(), &TopicMatcherStore{})
 	rc := h.newResponseController(w, s)
 
-	s.out <- &Update{ID: "b", Data: "b"}
+	require.True(t, s.Dispatch(t.Context(), &Update{ID: "b", Data: "b"}, true))
 
 	require.True(t, h.writeUpdates(t.Context(), rc, s, &Update{ID: "a", Data: "a"}, func() bool { return false }, true))
 	require.Len(t, handler.deadlines, 2)
@@ -2305,7 +2305,7 @@ func TestWriteUpdatesWritesFullChunkAtOnce(t *testing.T) {
 	rc := h.newResponseController(w, s)
 	large := &Update{ID: "a", Data: strings.Repeat("x", maxChunkSize)}
 
-	s.out <- &Update{ID: "b", Data: "b"}
+	require.True(t, s.Dispatch(t.Context(), &Update{ID: "b", Data: "b"}, true))
 
 	var written int
 
@@ -2327,7 +2327,7 @@ func TestWriteUpdatesDeliversQueueOnDisconnection(t *testing.T) {
 	rc := h.newResponseController(w, s)
 
 	for _, id := range []string{"b", "c"} {
-		s.out <- &Update{ID: id, Data: id}
+		require.True(t, s.Dispatch(t.Context(), &Update{ID: id, Data: id}, true))
 	}
 
 	s.Disconnect()
@@ -2346,7 +2346,7 @@ func TestWriteUpdatesRefusedPastWriteDeadline(t *testing.T) {
 	rc := h.newResponseController(w, s)
 	rc.writeDeadline = time.Now().Add(-time.Millisecond)
 
-	s.out <- &Update{ID: "b", Data: "b"}
+	require.True(t, s.Dispatch(t.Context(), &Update{ID: "b", Data: "b"}, true))
 
 	assert.False(t, h.writeUpdates(t.Context(), rc, s, &Update{ID: "a", Data: "a"}, func() bool { return false }, false))
 	assert.Empty(t, w.Body.String())
@@ -2375,11 +2375,15 @@ func TestWriteUpdatesInterrupted(t *testing.T) {
 	s := NewLocalSubscriber("", slog.Default(), &TopicMatcherStore{})
 	rc := h.newResponseController(w, s)
 
-	s.out <- &Update{ID: "b", Data: "b"}
+	require.True(t, s.Dispatch(t.Context(), &Update{ID: "b", Data: "b"}, true))
+	// The subscribe loop consumes the signal before writing the batch.
+	<-s.Notify()
 
 	require.True(t, h.writeUpdates(t.Context(), rc, s, &Update{ID: "a", Data: "a"}, func() bool { return true }, false))
 	assert.Equal(t, "id: a\ndata: a\n\n", w.Body.String())
-	assert.Len(t, s.out, 1)
+	assert.Equal(t, 1, s.Pending())
+	// The remaining update is signaled again, for the loop to write it.
+	assert.Len(t, s.Notify(), 1)
 }
 
 func TestResponseControllerInterrupted(t *testing.T) {

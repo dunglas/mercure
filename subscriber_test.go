@@ -161,6 +161,105 @@ func TestSubscriberDoesNotBlockWhenChanIsFull(t *testing.T) {
 	}
 }
 
+func TestLocalSubscriberQueue(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+
+	s := NewLocalSubscriber("", slog.Default(), &TopicMatcherStore{})
+	s.Ready(ctx)
+
+	_, ok := s.Next()
+	assert.False(t, ok)
+
+	require.True(t, s.Dispatch(ctx, &Update{ID: "a"}, false))
+	require.True(t, s.Dispatch(ctx, &Update{ID: "b"}, false))
+	assert.Equal(t, 2, s.Pending())
+
+	_, open := <-s.Notify()
+	assert.True(t, open)
+
+	u, _ := s.Next()
+	assert.Equal(t, "a", u.ID)
+	u, _ = s.Next()
+	assert.Equal(t, "b", u.ID)
+
+	select {
+	case <-s.Notify():
+		assert.Fail(t, "one notification covers all the queued updates")
+	default:
+	}
+
+	require.True(t, s.Dispatch(ctx, &Update{ID: "c"}, false))
+	<-s.Notify()
+	s.Disconnect()
+
+	_, open = <-s.Notify()
+	assert.False(t, open)
+
+	u, ok = s.Next()
+	require.True(t, ok, "updates queued before the disconnection stay readable")
+	assert.Equal(t, "c", u.ID)
+}
+
+func TestLocalSubscriberQueueFull(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+
+	s := NewLocalSubscriber("", slog.Default(), &TopicMatcherStore{})
+	s.Ready(ctx)
+
+	for i := range outBufferLength {
+		require.True(t, s.Dispatch(ctx, &Update{ID: strconv.Itoa(i)}, false))
+	}
+
+	assert.False(t, s.Dispatch(ctx, &Update{}, false))
+	assert.True(t, s.disconnected.Load())
+	assert.Equal(t, outBufferLength, s.Pending())
+
+	u, _ := s.Next()
+	assert.Equal(t, "0", u.ID)
+}
+
+func TestReadyDisconnectsWhenQueueIsFull(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+
+	s := NewLocalSubscriber("", slog.Default(), &TopicMatcherStore{})
+	require.True(t, s.Dispatch(ctx, &Update{ID: "live"}, false))
+
+	for range outBufferLength {
+		require.True(t, s.Dispatch(ctx, &Update{}, true))
+	}
+
+	assert.Zero(t, s.Ready(ctx))
+	assert.True(t, s.disconnected.Load())
+}
+
+func TestReceiveTakesQueuedUpdates(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+
+	s := NewLocalSubscriber("", slog.Default(), &TopicMatcherStore{})
+	s.Ready(ctx)
+	require.True(t, s.Dispatch(ctx, &Update{ID: "a"}, false))
+
+	c := s.Receive()
+	require.True(t, s.Dispatch(ctx, &Update{ID: "b"}, false))
+	assert.Equal(t, 2, s.Pending())
+	s.Disconnect()
+
+	var ids []string
+	for u := range c {
+		ids = append(ids, u.ID)
+	}
+
+	assert.Equal(t, []string{"a", "b"}, ids)
+}
+
 func TestLiveQueueBoundedBeforeReady(t *testing.T) {
 	t.Parallel()
 

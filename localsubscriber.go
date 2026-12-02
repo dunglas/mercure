@@ -13,6 +13,8 @@ type LocalSubscriber struct {
 	Subscriber
 
 	disconnected        atomic.Bool
+	queue               updateQueue
+	notify              chan struct{}
 	out                 chan *Update
 	mutex               sync.Mutex
 	responseLastEventID chan string
@@ -24,6 +26,7 @@ type LocalSubscriber struct {
 	clientIP           string
 }
 
+// outBufferLength is the number of pending updates that disconnects a subscriber.
 const outBufferLength = 1000
 
 // NewLocalSubscriber creates a new subscriber.
@@ -32,7 +35,7 @@ func NewLocalSubscriber(lastEventID string, logger *slog.Logger, topicMatcherSto
 	s := &LocalSubscriber{
 		Subscriber:          *NewSubscriber(logger, topicMatcherStore),
 		responseLastEventID: make(chan string, 1),
-		out:                 make(chan *Update, outBufferLength),
+		notify:              make(chan struct{}, 1),
 	}
 
 	s.ID = id
@@ -55,8 +58,8 @@ func (s *LocalSubscriber) Dispatch(ctx context.Context, u *Update, fromHistory b
 	}
 
 	if !fromHistory && !s.ready.Load() {
-		// Ready would drop a queue that no longer fits in out, so stop buffering it now.
-		if len(s.liveQueue) >= cap(s.out)-len(s.out) {
+		// Ready would drop a queue that no longer fits, so stop buffering it now.
+		if len(s.liveQueue) >= outBufferLength-s.pending() {
 			s.handleFullChan(ctx)
 
 			return false
@@ -67,14 +70,13 @@ func (s *LocalSubscriber) Dispatch(ctx context.Context, u *Update, fromHistory b
 		return true
 	}
 
-	select {
-	case s.out <- u:
-		return true
-	default:
+	if !s.push(u) {
 		s.handleFullChan(ctx)
 
 		return false
 	}
+
+	return true
 }
 
 // Ready flips the ready flag to true and flushes queued live updates returning number of events flushed.
@@ -87,16 +89,15 @@ func (s *LocalSubscriber) Ready(ctx context.Context) (n int) {
 	}
 
 	for _, u := range s.liveQueue {
-		select {
-		case s.out <- u:
-			n++
-		default:
+		if !s.push(u) {
 			s.ready.Store(true)
 			s.handleFullChan(ctx)
 			s.liveQueue = nil
 
 			return n
 		}
+
+		n++
 	}
 
 	s.ready.Store(true)
@@ -105,8 +106,50 @@ func (s *LocalSubscriber) Ready(ctx context.Context) (n int) {
 	return n
 }
 
+// Notify returns a channel that receives a value when updates are queued, and
+// is closed once the subscriber is disconnected. Updates queued before the
+// disconnection can still be read with Next.
+func (s *LocalSubscriber) Notify() <-chan struct{} {
+	return s.notify
+}
+
+// Pending returns the number of queued updates.
+func (s *LocalSubscriber) Pending() int {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+
+	return s.pending()
+}
+
+// Next removes and returns the oldest queued update. It returns false if the queue is empty.
+func (s *LocalSubscriber) Next() (*Update, bool) {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+
+	return s.queue.pop()
+}
+
 // Receive returns a chan when incoming updates are dispatched.
+// It must not be mixed with Next.
+//
+// Deprecated: use Notify, Pending and Next, which don't hold a buffer of
+// 1,000 updates per subscriber.
 func (s *LocalSubscriber) Receive() <-chan *Update {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+
+	if s.out == nil {
+		s.out = make(chan *Update, outBufferLength)
+
+		for u, ok := s.queue.pop(); ok; u, ok = s.queue.pop() {
+			s.out <- u
+		}
+
+		if s.disconnected.Load() {
+			close(s.out)
+		}
+	}
+
 	return s.out
 }
 
@@ -123,7 +166,55 @@ func (s *LocalSubscriber) Disconnect() {
 	s.doDisconnect()
 }
 
-// handleFullChan disconnects the subscriber when the out channel is full.
+// renotify signals the updates a batch left queued, as Notify only signals new ones.
+func (s *LocalSubscriber) renotify() {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+
+	if s.disconnected.Load() || s.pending() == 0 {
+		return
+	}
+
+	select {
+	case s.notify <- struct{}{}:
+	default:
+	}
+}
+
+func (s *LocalSubscriber) pending() int {
+	if s.out != nil {
+		return len(s.out)
+	}
+
+	return s.queue.len
+}
+
+// push queues u, and returns false if outBufferLength updates are already pending.
+func (s *LocalSubscriber) push(u *Update) bool {
+	if s.out != nil {
+		select {
+		case s.out <- u:
+			return true
+		default:
+			return false
+		}
+	}
+
+	if s.queue.len >= outBufferLength {
+		return false
+	}
+
+	s.queue.push(u)
+
+	select {
+	case s.notify <- struct{}{}:
+	default:
+	}
+
+	return true
+}
+
+// handleFullChan disconnects the subscriber when too many updates are pending.
 func (s *LocalSubscriber) handleFullChan(ctx context.Context) {
 	s.doDisconnect()
 
@@ -138,5 +229,9 @@ func (s *LocalSubscriber) doDisconnect() {
 	}
 
 	s.disconnected.Store(true)
-	close(s.out)
+	close(s.notify)
+
+	if s.out != nil {
+		close(s.out)
+	}
 }
