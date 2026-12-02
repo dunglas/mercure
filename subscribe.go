@@ -72,12 +72,14 @@ func (rc *responseController) pastWriteDeadline() bool {
 
 // interrupted reports whether a batch must end early so that the subscribe loop
 // handles a disconnection, a shutdown or a drain.
-func (rc *responseController) interrupted(ctx context.Context, hubCtxDoneC, drainC <-chan struct{}) bool {
-	if ctx.Err() != nil || (!rc.disconnectionTime.IsZero() && !time.Now().Before(rc.disconnectionTime)) {
+func (rc *responseController) interrupted(ctxDoneC, hubCtxDoneC, drainC <-chan struct{}) bool {
+	if !rc.disconnectionTime.IsZero() && !time.Now().Before(rc.disconnectionTime) {
 		return true
 	}
 
 	select {
+	case <-ctxDoneC:
+		return true
 	case <-hubCtxDoneC:
 		return true
 	case <-drainC:
@@ -224,8 +226,11 @@ func (h *Hub) SubscribeHandler(w http.ResponseWriter, r *http.Request) {
 		drainC = h.drainCh
 	}
 
+	// Done walks the chain of contexts wrapping the request's on each call.
+	ctxDoneC := ctx.Done()
+
 	// Reads drainC when called: it becomes nil once the drain is handled.
-	interrupted := func() bool { return rc.interrupted(ctx, hubCtxDoneC, drainC) }
+	interrupted := func() bool { return rc.interrupted(ctxDoneC, hubCtxDoneC, drainC) }
 
 	for {
 		select {
@@ -263,7 +268,7 @@ func (h *Hub) SubscribeHandler(w http.ResponseWriter, r *http.Request) {
 			} else {
 				disconnectionTimer.Reset(time.Until(deadline))
 			}
-		case <-ctx.Done():
+		case <-ctxDoneC:
 			if debugLevel {
 				rc.hub.logger.LogAttrs(ctx, slog.LevelDebug, "Connection closed by the client")
 			}
