@@ -194,7 +194,7 @@ func WithDrainTimeout(timeout time.Duration) Option {
 	}
 }
 
-// WithDispatchTimeout sets maximum dispatch duration of an update.
+// WithDispatchTimeout sets the maximum duration of a write to a subscriber: one update, or queued updates joined up to 4 KiB.
 func WithDispatchTimeout(timeout time.Duration) Option {
 	return func(o *opt) error {
 		o.dispatchTimeout = timeout

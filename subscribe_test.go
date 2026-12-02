@@ -2208,9 +2208,342 @@ func TestBlockedWriteEndsByTokenExpiry(t *testing.T) {
 	})
 }
 
-// A batch of queued updates must not share one dispatch timeout: a subscriber
-// reading slowly but steadily would otherwise be cut off by a long batch.
-func TestWriteUpdatesArmsDispatchDeadlinePerUpdate(t *testing.T) {
+// A batch of queued updates is written in chunks of at most maxChunkSize
+// bytes, each under its own dispatch deadline: a subscriber reading slowly but
+// steadily would otherwise be cut off by a long batch.
+func TestWriteUpdatesArmsDispatchDeadlinePerChunk(t *testing.T) {
+	t.Parallel()
+
+	h := &Hub{opt: &opt{writeTimeout: 0, dispatchTimeout: time.Second}}
+	w := &deadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
+	s := NewLocalSubscriber("", slog.Default(), &TopicMatcherStore{})
+	rc := h.newResponseController(w, s)
+
+	updates := make([]*Update, 3)
+	for i := range updates {
+		updates[i] = &Update{ID: strconv.Itoa(i), Data: strings.Repeat("x", maxChunkSize*2/5)}
+	}
+
+	for _, u := range updates[1:] {
+		s.out <- u
+	}
+
+	require.True(t, h.writeUpdates(t.Context(), rc, s, updates[0], func() bool { return false }, false))
+
+	var want strings.Builder
+	for _, u := range updates {
+		want.WriteString(u.String())
+	}
+
+	assert.Equal(t, want.String(), w.Body.String())
+	assert.Empty(t, s.out)
+	// The first two updates fit in one chunk, the third starts another: the default deadline is restored after each.
+	assertDeadlines(t, w.deadlines, true, false, true, false)
+}
+
+// assertDeadlines checks which recorded deadlines arm the dispatch timeout and which restore the default one.
+func assertDeadlines(t *testing.T, deadlines []time.Time, armed ...bool) {
+	t.Helper()
+
+	got := make([]bool, len(deadlines))
+	for i, d := range deadlines {
+		got[i] = !d.IsZero()
+	}
+
+	assert.Equal(t, armed, got)
+}
+
+// An update larger than a chunk is written alone, under its own dispatch deadline.
+func TestWriteUpdatesWritesLargeUpdateAlone(t *testing.T) {
+	t.Parallel()
+
+	h := &Hub{opt: &opt{writeTimeout: 0, dispatchTimeout: time.Second}}
+	w := &deadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
+	s := NewLocalSubscriber("", slog.Default(), &TopicMatcherStore{})
+	rc := h.newResponseController(w, s)
+
+	large := &Update{ID: "b", Data: strings.Repeat("x", maxChunkSize)}
+	for _, u := range []*Update{large, {ID: "c", Data: "c"}} {
+		s.out <- u
+	}
+
+	require.True(t, h.writeUpdates(t.Context(), rc, s, &Update{ID: "a", Data: "a"}, func() bool { return false }, false))
+	assert.Equal(t, "id: a\ndata: a\n\n"+large.String()+"id: c\ndata: c\n\n", w.Body.String())
+	// Each chunk is armed, then the default deadline is restored: a, b, then c and the flush.
+	assertDeadlines(t, w.deadlines, true, false, true, false, true, false)
+}
+
+// deadlineAtLogHandler records the last write deadline set when each record is logged.
+type deadlineAtLogHandler struct {
+	slog.Handler
+
+	w         *deadlineRecorder
+	deadlines []time.Time
+}
+
+func (h *deadlineAtLogHandler) Enabled(context.Context, slog.Level) bool { return true }
+
+func (h *deadlineAtLogHandler) Handle(context.Context, slog.Record) error {
+	h.deadlines = append(h.deadlines, h.w.deadlines[len(h.w.deadlines)-1])
+
+	return nil
+}
+
+// Debug logs, however slow, must not run under a dispatch deadline, which resets HTTP/2 streams when it fires.
+func TestWriteUpdatesLogsOutOfTheDispatchDeadline(t *testing.T) {
+	t.Parallel()
+
+	w := &deadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
+	handler := &deadlineAtLogHandler{w: w}
+	h := &Hub{opt: &opt{writeTimeout: 0, dispatchTimeout: time.Second, logger: slog.New(handler)}}
+	s := NewLocalSubscriber("", slog.Default(), &TopicMatcherStore{})
+	rc := h.newResponseController(w, s)
+
+	// Two chunks: the first one is logged mid-batch, the second once the batch is flushed.
+	updates := make([]*Update, 4)
+	for i := range updates {
+		updates[i] = &Update{ID: strconv.Itoa(i), Data: strings.Repeat("x", maxChunkSize*2/5)}
+	}
+
+	for _, u := range updates[1:] {
+		s.out <- u
+	}
+
+	require.True(t, h.writeUpdates(t.Context(), rc, s, updates[0], func() bool { return false }, true))
+	require.Len(t, handler.deadlines, 4)
+
+	for _, d := range handler.deadlines {
+		assert.True(t, d.IsZero())
+	}
+}
+
+// bodyAtLogHandler records the length of the body written when each record is logged.
+type bodyAtLogHandler struct {
+	slog.Handler
+
+	w       *deadlineRecorder
+	lengths []int
+}
+
+func (h *bodyAtLogHandler) Enabled(context.Context, slog.Level) bool { return true }
+
+func (h *bodyAtLogHandler) Handle(context.Context, slog.Record) error {
+	h.lengths = append(h.lengths, h.w.Body.Len())
+
+	return nil
+}
+
+// Updates are logged once their chunk is written, so that debug logging retains at most a chunk of them.
+func TestWriteUpdatesLogsEachChunk(t *testing.T) {
+	t.Parallel()
+
+	w := &deadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
+	handler := &bodyAtLogHandler{w: w}
+	h := &Hub{opt: &opt{writeTimeout: 0, dispatchTimeout: time.Second, logger: slog.New(handler)}}
+	s := NewLocalSubscriber("", slog.Default(), &TopicMatcherStore{})
+	rc := h.newResponseController(w, s)
+
+	updates := make([]*Update, 4)
+	for i := range updates {
+		updates[i] = &Update{ID: strconv.Itoa(i), Data: strings.Repeat("x", maxChunkSize*2/5)}
+	}
+
+	for _, u := range updates[1:] {
+		s.out <- u
+	}
+
+	require.True(t, h.writeUpdates(t.Context(), rc, s, updates[0], func() bool { return false }, true))
+
+	first, all := len(updates[0].String())+len(updates[1].String()), w.Body.Len()
+	assert.Equal(t, []int{first, first, all, all}, handler.lengths)
+}
+
+// sentLogHandler calls onSent for each "Update sent" record.
+type sentLogHandler struct {
+	slog.Handler
+
+	onSent func()
+}
+
+func (h *sentLogHandler) Enabled(context.Context, slog.Level) bool { return true }
+
+func (h *sentLogHandler) Handle(_ context.Context, r slog.Record) error {
+	if r.Message == "Update sent" {
+		h.onSent()
+	}
+
+	return nil
+}
+
+// An interruption arriving while written updates are logged is handled before the next update is dequeued.
+func TestWriteUpdatesInterruptedWhileLogging(t *testing.T) {
+	t.Parallel()
+
+	var logged bool
+
+	w := &deadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
+	h := &Hub{opt: &opt{writeTimeout: 0, dispatchTimeout: time.Second, logger: slog.New(&sentLogHandler{onSent: func() { logged = true }})}}
+	s := NewLocalSubscriber("", slog.Default(), &TopicMatcherStore{})
+	rc := h.newResponseController(w, s)
+	large := &Update{ID: "a", Data: strings.Repeat("x", maxChunkSize)}
+
+	s.out <- &Update{ID: "b", Data: "b"}
+
+	require.True(t, h.writeUpdates(t.Context(), rc, s, large, func() bool { return logged }, true))
+	assert.Equal(t, large.String(), w.Body.String())
+	assert.Len(t, s.out, 1)
+	assert.Nil(t, rc.heldUpdate)
+	// The flush gets its own dispatch deadline, the previous one having been cleared before logging.
+	assertDeadlines(t, w.deadlines, true, false, true, false)
+}
+
+// A written chunk is logged before the next one is written, even if that write fails.
+func TestWriteUpdatesLogsChunkBeforeFailedWrite(t *testing.T) {
+	t.Parallel()
+
+	var sent int
+
+	w := &failingWriter{deadlineRecorder: &deadlineRecorder{ResponseRecorder: httptest.NewRecorder()}, ok: 1}
+	h := &Hub{opt: &opt{writeTimeout: 0, dispatchTimeout: time.Second, logger: slog.New(&sentLogHandler{onSent: func() { sent++ }})}}
+	s := NewLocalSubscriber("", slog.Default(), &TopicMatcherStore{})
+	rc := h.newResponseController(w, s)
+
+	s.out <- &Update{ID: "b", Data: strings.Repeat("x", maxChunkSize)}
+
+	require.False(t, h.writeUpdates(t.Context(), rc, s, &Update{ID: "a", Data: "a"}, func() bool { return false }, true))
+	assert.Equal(t, 1, sent)
+}
+
+// An update filling a chunk is written before the next one is read.
+func TestWriteUpdatesWritesFullChunkAtOnce(t *testing.T) {
+	t.Parallel()
+
+	h := &Hub{opt: &opt{writeTimeout: 0, dispatchTimeout: time.Second}}
+	w := &deadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
+	s := NewLocalSubscriber("", slog.Default(), &TopicMatcherStore{})
+	rc := h.newResponseController(w, s)
+	large := &Update{ID: "a", Data: strings.Repeat("x", maxChunkSize)}
+
+	s.out <- &Update{ID: "b", Data: "b"}
+
+	var written int
+
+	require.True(t, h.writeUpdates(t.Context(), rc, s, large, func() bool {
+		written = w.Body.Len()
+
+		return false
+	}, false))
+	assert.Equal(t, len(large.String()), written)
+}
+
+// An update dequeued once the batch is interrupted waits for the subscribe loop
+// to handle the interruption before being written.
+func TestWriteUpdatesHoldsUpdateWhenInterrupted(t *testing.T) {
+	t.Parallel()
+
+	h := &Hub{opt: &opt{writeTimeout: 0, dispatchTimeout: time.Second}}
+	w := &deadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
+	s := NewLocalSubscriber("", slog.Default(), &TopicMatcherStore{})
+	rc := h.newResponseController(w, s)
+
+	large := &Update{ID: "b", Data: strings.Repeat("x", maxChunkSize)}
+	for _, u := range []*Update{large, {ID: "c", Data: "c"}} {
+		s.out <- u
+	}
+
+	// The interruption arrives while the first chunk is written.
+	interrupted := func() bool { return w.Body.Len() > 0 }
+
+	require.True(t, h.writeUpdates(t.Context(), rc, s, &Update{ID: "a", Data: "a"}, interrupted, false))
+	assert.Equal(t, "id: a\ndata: a\n\n", w.Body.String())
+	assert.True(t, w.Flushed)
+	assert.Same(t, large, rc.heldUpdate)
+	assert.Len(t, s.out, 1)
+}
+
+// stepRecorder records, in order, the events written to a subscriber and the drains it handles.
+type stepRecorder struct {
+	*subscribeRecorder
+	slog.Handler
+
+	mu    sync.Mutex
+	steps []string
+	// onWrite is called with the ID of each written event.
+	onWrite func(id string)
+}
+
+func (r *stepRecorder) Write(b []byte) (int, error) {
+	for line := range strings.SplitSeq(string(b), "\n") {
+		if id, ok := strings.CutPrefix(line, "id: "); ok {
+			r.record("write " + id)
+			r.onWrite(id)
+		}
+	}
+
+	return r.subscribeRecorder.Write(b)
+}
+
+func (r *stepRecorder) Enabled(context.Context, slog.Level) bool { return true }
+
+func (r *stepRecorder) Handle(_ context.Context, record slog.Record) error {
+	if record.Message == "Hub is draining, rescheduling disconnection" {
+		r.record("drain")
+	}
+
+	return nil
+}
+
+func (r *stepRecorder) WithAttrs([]slog.Attr) slog.Handler { return r }
+
+func (r *stepRecorder) WithGroup(string) slog.Handler { return r }
+
+func (r *stepRecorder) record(step string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	r.steps = append(r.steps, step)
+}
+
+// An update dequeued by a batch that a drain interrupts is written once the drain is handled, before newer updates.
+func TestSubscribeWritesHeldUpdateAfterDrain(t *testing.T) {
+	t.Parallel()
+
+	// Time stands still while the handler works: the random drain offset cannot expire mid-test.
+	synctest.Test(t, func(t *testing.T) {
+		transport := createBoltTransport(t, 0, 0)
+
+		for _, u := range []*Update{
+			{ID: "a", Data: "a"},
+			{ID: "b", Data: strings.Repeat("x", maxChunkSize)},
+			{ID: "c", Data: "c"},
+		} {
+			u.Topics = []string{"https://example.com/a"}
+			require.NoError(t, transport.Dispatch(t.Context(), u))
+		}
+
+		ctx, cancel := context.WithCancel(t.Context())
+		w := &stepRecorder{subscribeRecorder: newSubscribeRecorder()}
+		hub := hubDrainTestHub(t.Context(), t, time.Hour, time.Minute, WithTransport(transport), WithLogger(slog.New(w)))
+
+		// The drain starts while the first update is written, the subscriber disconnects once the last one is.
+		w.onWrite = func(id string) {
+			switch id {
+			case "a":
+				hub.Drain()
+			case "c":
+				cancel()
+			}
+		}
+
+		req := httptest.NewRequest(http.MethodGet, defaultHubURL+"?match=https://example.com/a&last_event_id="+EarliestLastEventID, nil).WithContext(ctx)
+		hub.SubscribeHandler(w, req)
+
+		assert.Equal(t, []string{"write a", "drain", "write b", "write c"}, w.steps)
+	})
+}
+
+// Updates queued before a disconnection are still delivered.
+func TestWriteUpdatesDeliversQueueOnDisconnection(t *testing.T) {
 	t.Parallel()
 
 	h := &Hub{opt: &opt{writeTimeout: 0, dispatchTimeout: time.Second}}
@@ -2222,13 +2555,60 @@ func TestWriteUpdatesArmsDispatchDeadlinePerUpdate(t *testing.T) {
 		s.out <- &Update{ID: id, Data: id}
 	}
 
-	require.True(t, h.writeUpdates(t.Context(), rc, s, &Update{ID: "a", Data: "a"}, func() bool { return false }, false))
+	s.Disconnect()
 
+	require.True(t, h.writeUpdates(t.Context(), rc, s, &Update{ID: "a", Data: "a"}, func() bool { return false }, false))
 	assert.Equal(t, "id: a\ndata: a\n\nid: b\ndata: b\n\nid: c\ndata: c\n\n", w.Body.String())
-	assert.Empty(t, s.out)
-	// One dispatch deadline per update, the flush keeping the last one, then the default deadline.
-	require.Len(t, w.deadlines, 4)
-	assert.True(t, w.deadlines[3].IsZero())
+}
+
+// failingWriter fails every write after the first ok ones.
+type failingWriter struct {
+	*deadlineRecorder
+
+	ok int
+}
+
+func (w *failingWriter) Write(b []byte) (int, error) {
+	if w.ok == 0 {
+		return 0, errWriteFailed
+	}
+
+	w.ok--
+
+	return w.deadlineRecorder.Write(b)
+}
+
+var errWriteFailed = errors.New("write failed")
+
+// A failed write ends the batch, and the subscriber is disconnected.
+func TestWriteUpdatesFailedWrite(t *testing.T) {
+	t.Parallel()
+
+	// The first two updates share a chunk, the last two another one.
+	for ok, written := range []int{0, 2} {
+		h := &Hub{opt: &opt{writeTimeout: 0, dispatchTimeout: time.Second, logger: slog.Default()}}
+		w := &failingWriter{deadlineRecorder: &deadlineRecorder{ResponseRecorder: httptest.NewRecorder()}, ok: ok}
+		s := NewLocalSubscriber("", slog.Default(), &TopicMatcherStore{})
+		rc := h.newResponseController(w, s)
+
+		updates := make([]*Update, 4)
+		for i := range updates {
+			updates[i] = &Update{ID: strconv.Itoa(i), Data: strings.Repeat("x", maxChunkSize*2/5)}
+		}
+
+		for _, u := range updates[1:] {
+			s.out <- u
+		}
+
+		require.False(t, h.writeUpdates(t.Context(), rc, s, updates[0], func() bool { return false }, true))
+
+		var want strings.Builder
+		for _, u := range updates[:written] {
+			want.WriteString(u.String())
+		}
+
+		assert.Equal(t, want.String(), w.Body.String())
+	}
 }
 
 // A batch must stop at the write deadline, which may be the token exp.

@@ -7,6 +7,10 @@ description: "Migrate Mercure 0.x to 1.0: topic matchers, OAuth 2.0 tokens, issu
 
 ## 1.1.8
 
+### Dispatch timeout
+
+- `dispatch_timeout` bounds each write to a subscriber instead of each update: the hub joins queued updates into writes of up to 4 KiB. An update larger than 4 KiB is still written alone.
+
 ### Copying updates
 
 `Update` now holds the event serialized once for all its subscribers, behind an atomic pointer, so `go vet` reports copies of an `Update`. Pass `*Update` around and build a new `Update` instead of copying one.
