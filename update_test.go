@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"strings"
+	"sync"
 	"testing"
 	"uuid"
 
@@ -77,4 +78,24 @@ func TestLogUpdate(t *testing.T) {
 	assert.Contains(t, log, `"topics":["https://example.com/foo"]`)
 	assert.Contains(t, log, `"private":true`)
 	assert.Contains(t, log, `"data":"bar"`)
+}
+
+func TestSerializedEventIsShared(t *testing.T) {
+	t.Parallel()
+
+	u := &Update{ID: "a", Data: "line1\nline2"}
+
+	var wg sync.WaitGroup
+
+	events := make([][]byte, 8)
+	for i := range events {
+		wg.Go(func() { events[i] = u.serializedEvent() })
+	}
+
+	wg.Wait()
+
+	for _, e := range events {
+		assert.Equal(t, u.String(), string(e))
+		assert.Same(t, &events[0][0], &e[0])
+	}
 }

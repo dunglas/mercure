@@ -2,6 +2,7 @@ package mercure
 
 import (
 	"log/slog"
+	"sync"
 	"uuid"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -24,6 +25,10 @@ type Update struct {
 
 	// To print debug information
 	Debug bool
+
+	// A dispatched Update must not be copied: the copy would keep its serialized event.
+	eventOnce sync.Once
+	event     []byte
 }
 
 func (u *Update) LogValue() slog.Value {
@@ -40,12 +45,6 @@ func (u *Update) LogValue() slog.Value {
 	}
 
 	return slog.GroupValue(attrs...)
-}
-
-type serializedUpdate struct {
-	*Update
-
-	event string
 }
 
 // AssignUUID generates a new UUID an assign it to the given update if no ID is already set.
@@ -68,6 +67,9 @@ func (u *Update) SpanAttributes() []attribute.KeyValue {
 	)
 }
 
-func newSerializedUpdate(u *Update) *serializedUpdate {
-	return &serializedUpdate{u, u.String()}
+// serializedEvent returns the update in the text/event-stream format, serialized once for all its subscribers.
+func (u *Update) serializedEvent() []byte {
+	u.eventOnce.Do(func() { u.event = []byte(u.String()) })
+
+	return u.event
 }

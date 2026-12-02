@@ -729,7 +729,7 @@ func (h *Hub) writeUpdates(ctx context.Context, rc *responseController, s *Local
 // writeUpdate checks the deadlines before each update, as the buffered writer
 // may hit the socket while writing any of them and a batch may outlast exp.
 func (h *Hub) writeUpdate(ctx context.Context, rc *responseController, update *Update, debugLevel bool) bool {
-	event := []byte(newSerializedUpdate(update).event)
+	event := update.serializedEvent()
 
 	if !rc.prepareWrite(ctx) {
 		return false
