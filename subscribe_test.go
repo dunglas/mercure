@@ -2287,16 +2287,16 @@ func TestResponseControllerInterrupted(t *testing.T) {
 	cancel()
 
 	rc := &responseController{}
-	assert.False(t, rc.interrupted(t.Context(), nil, nil))
-	assert.True(t, rc.interrupted(canceled, nil, nil))
-	assert.True(t, rc.interrupted(t.Context(), closed, nil))
-	assert.True(t, rc.interrupted(t.Context(), nil, closed))
+	assert.False(t, rc.interrupted(t.Context().Done(), nil, nil))
+	assert.True(t, rc.interrupted(canceled.Done(), nil, nil))
+	assert.True(t, rc.interrupted(t.Context().Done(), closed, nil))
+	assert.True(t, rc.interrupted(t.Context().Done(), nil, closed))
 
 	rc.disconnectionTime = time.Now().Add(time.Hour)
-	assert.False(t, rc.interrupted(t.Context(), nil, nil))
+	assert.False(t, rc.interrupted(t.Context().Done(), nil, nil))
 
 	rc.disconnectionTime = time.Now().Add(-time.Millisecond)
-	assert.True(t, rc.interrupted(t.Context(), nil, nil))
+	assert.True(t, rc.interrupted(t.Context().Done(), nil, nil))
 }
 
 // refusingTransport records dispatched updates and removed subscribers and
