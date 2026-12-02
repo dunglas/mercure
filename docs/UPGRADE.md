@@ -5,6 +5,12 @@ description: "Migrate Mercure 0.x to 1.0: topic matchers, OAuth 2.0 tokens, issu
 
 # Mercure upgrade guide
 
+## 1.1.8
+
+### Copying updates
+
+`Update` now holds the event serialized once for all its subscribers, behind an atomic pointer, so `go vet` reports copies of an `Update`. Pass `*Update` around and build a new `Update` instead of copying one.
+
 ## 1.1.7
 
 ### URL Patterns

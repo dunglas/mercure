@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"strings"
+	"sync"
 	"testing"
 	"uuid"
 
@@ -80,4 +81,150 @@ func TestLogUpdate(t *testing.T) {
 	assert.Contains(t, log, `"topics":["https://example.com/foo"]`)
 	assert.Contains(t, log, `"private":true`)
 	assert.Contains(t, log, `"data":"bar"`)
+}
+
+func TestSerializedEventIsShared(t *testing.T) {
+	t.Parallel()
+
+	u := &Update{ID: "a", Data: "line1\nline2"}
+	u.cacheEvent()
+
+	var wg sync.WaitGroup
+
+	events := make([][]byte, 8)
+	for i := range events {
+		wg.Go(func() { events[i] = u.serializedEvent() })
+	}
+
+	wg.Wait()
+
+	for _, e := range events {
+		assert.Equal(t, u.String(), string(e))
+		assert.Same(t, &events[0][0], &e[0])
+	}
+}
+
+// copyUpdate copies u field by field, as a value copy would, without go vet flagging it.
+func copyUpdate(u *Update) *Update {
+	c := &Update{Event: u.Event, Topics: u.Topics, Private: u.Private, Debug: u.Debug}
+	c.eventCache.Store(u.eventCache.Load())
+
+	return c
+}
+
+func subscribeToA(t *testing.T, hub *Hub) *LocalSubscriber {
+	t.Helper()
+
+	s := NewLocalSubscriber("", slog.Default(), &TopicMatcherStore{})
+	s.setMatchers(stringsToExactMatchers([]string{"https://example.com/a"}), stringsToExactMatchers(nil))
+	require.NoError(t, hub.transport.AddSubscriber(t.Context(), s))
+
+	return s
+}
+
+// Subscribers of a published update share its serialized event.
+func TestPublishSharesSerializedEvent(t *testing.T) {
+	t.Parallel()
+
+	hub := createDummy(t)
+	s1, s2 := subscribeToA(t, hub), subscribeToA(t, hub)
+
+	require.NoError(t, hub.Publish(t.Context(), &Update{Topics: []string{"https://example.com/a"}, ID: "a", Data: "a"}))
+
+	e1, e2 := (<-s1.Receive()).serializedEvent(), (<-s2.Receive()).serializedEvent()
+	assert.Equal(t, "id: a\ndata: a\n\n", string(e1))
+	assert.Same(t, &e1[0], &e2[0])
+}
+
+// A copy of a published update, changed then published, must not send the
+// original's event, and its subscribers share its own.
+func TestPublishChangedCopy(t *testing.T) {
+	t.Parallel()
+
+	hub := createDummy(t)
+	s1, s2 := subscribeToA(t, hub), subscribeToA(t, hub)
+
+	u := &Update{Topics: []string{"https://example.com/a"}, ID: "a", Data: "a"}
+	require.NoError(t, hub.Publish(t.Context(), u))
+
+	for _, s := range []*LocalSubscriber{s1, s2} {
+		assert.Equal(t, "id: a\ndata: a\n\n", string((<-s.Receive()).serializedEvent()))
+	}
+
+	c := copyUpdate(u)
+	c.ID, c.Data = "b", "b"
+
+	require.NoError(t, hub.Publish(t.Context(), c))
+
+	e1, e2 := (<-s1.Receive()).serializedEvent(), (<-s2.Receive()).serializedEvent()
+	assert.Equal(t, "id: b\ndata: b\n\n", string(e1))
+	assert.Same(t, &e1[0], &e2[0])
+	assert.NotSame(t, u.eventCache.Load(), c.eventCache.Load())
+}
+
+// Publishing the same update from several goroutines must not race on its cache.
+func TestConcurrentFirstPublish(t *testing.T) {
+	t.Parallel()
+
+	hub := createDummy(t)
+	subscribers := []*LocalSubscriber{subscribeToA(t, hub), subscribeToA(t, hub)}
+	u := &Update{Topics: []string{"https://example.com/a"}, ID: "a", Data: "a"}
+
+	var wg sync.WaitGroup
+
+	for range 2 {
+		wg.Go(func() { assert.NoError(t, hub.Publish(t.Context(), u)) })
+	}
+
+	for _, s := range subscribers {
+		for range 2 {
+			assert.Equal(t, "id: a\ndata: a\n\n", string((<-s.Receive()).serializedEvent()))
+		}
+	}
+
+	wg.Wait()
+}
+
+// Copying a published update must not race with its serialization by subscribers.
+func TestCopyUpdateDuringSerialization(t *testing.T) {
+	t.Parallel()
+
+	hub := createDummy(t)
+	s := subscribeToA(t, hub)
+
+	u := &Update{Topics: []string{"https://example.com/a"}, ID: "a", Data: "a"}
+	require.NoError(t, hub.Publish(t.Context(), u))
+
+	received := <-s.Receive()
+
+	var wg sync.WaitGroup
+
+	wg.Go(func() { received.serializedEvent() })
+
+	c := copyUpdate(u)
+
+	wg.Wait()
+
+	assert.Equal(t, u.String(), string(c.serializedEvent()))
+}
+
+// Publishing an update again, to more subscribers, must not race with its serialization by earlier ones.
+func TestRepublishDuringSerialization(t *testing.T) {
+	t.Parallel()
+
+	hub := createDummy(t)
+	s := subscribeToA(t, hub)
+
+	u := &Update{Topics: []string{"https://example.com/a"}, ID: "a", Data: "a"}
+	require.NoError(t, hub.Publish(t.Context(), u))
+
+	received := <-s.Receive()
+
+	subscribeToA(t, hub)
+
+	var wg sync.WaitGroup
+
+	wg.Go(func() { received.serializedEvent() })
+	require.NoError(t, hub.Publish(t.Context(), u))
+	wg.Wait()
 }
