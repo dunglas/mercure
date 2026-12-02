@@ -149,7 +149,7 @@ type Mercure struct {
 	// Maximum drain duration on termination, overriding write_timeout. Defaults to 0 (disabled).
 	DrainTimeout *caddy.Duration `json:"drain_timeout,omitempty"`
 
-	// Maximum dispatch duration of an update, defaults to 5s.
+	// Maximum duration of a write to a subscriber, one update or queued updates joined up to 4 KiB, defaults to 5s.
 	DispatchTimeout *caddy.Duration `json:"dispatch_timeout,omitempty"`
 
 	// Frequency of the heartbeat, defaults to 40s.

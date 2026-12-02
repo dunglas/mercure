@@ -5,6 +5,12 @@ description: "Migrate Mercure 0.x to 1.0: topic matchers, OAuth 2.0 tokens, issu
 
 # Mercure upgrade guide
 
+## 1.1.8
+
+### Subscriptions
+
+- `dispatch_timeout` bounds each write to a subscriber instead of each update: the hub joins queued updates into writes of up to 4 KiB. An update larger than 4 KiB is still written alone.
+
 ## 1.1.7
 
 ### URL Patterns

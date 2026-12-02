@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/elnormous/contenttype"
@@ -700,7 +701,10 @@ func (h *Hub) write(ctx context.Context, rc *responseController, data string) bo
 func (h *Hub) writeUpdates(ctx context.Context, rc *responseController, s *LocalSubscriber, update *Update, interrupted func() bool, debugLevel bool) bool {
 	queued := len(s.Receive())
 
-	if !h.writeUpdate(ctx, rc, update, debugLevel) {
+	w := chunkWriter{hub: h, rc: rc, debugLevel: debugLevel}
+	defer w.release()
+
+	if !w.add(ctx, update) {
 		return false
 	}
 
@@ -711,41 +715,120 @@ func (h *Hub) writeUpdates(ctx context.Context, rc *responseController, s *Local
 
 		u, ok := <-s.Receive()
 		if !ok {
-			// Deliver what was written before the disconnection.
-			rc.flush(ctx)
+			// Deliver what was queued before the disconnection.
+			if w.write(ctx) {
+				rc.flush(ctx)
+			}
 
 			return false
 		}
 
-		if !h.writeUpdate(ctx, rc, u, debugLevel) {
+		if !w.add(ctx, u) {
 			return false
 		}
 	}
 
-	// The flush stays under the last update's dispatch deadline.
-	return !rc.pastWriteDeadline() && rc.flush(ctx) && rc.setDefaultWriteDeadline(ctx)
+	// The flush stays under the last chunk's dispatch deadline.
+	if !w.write(ctx) || rc.pastWriteDeadline() || !rc.flush(ctx) || !rc.setDefaultWriteDeadline(ctx) {
+		return false
+	}
+
+	w.logSent(ctx)
+
+	return true
 }
 
-// writeUpdate checks the deadlines before each update, as the buffered writer
-// may hit the socket while writing any of them and a batch may outlast exp.
-func (h *Hub) writeUpdate(ctx context.Context, rc *responseController, update *Update, debugLevel bool) bool {
-	event := update.serializedEvent()
+// maxChunkSize bounds the events joined into one write under one dispatch
+// deadline. It matches the server's connection buffer, whose flushes already
+// write the preceding events under the deadline of the event that fills it.
+const maxChunkSize = 4 << 10
 
-	if !rc.prepareWrite(ctx) {
+//nolint:gochecknoglobals
+var chunkPool = sync.Pool{New: func() any {
+	b := make([]byte, 0, maxChunkSize)
+
+	return &b
+}}
+
+// chunkWriter joins serialized events into as few writes as possible: each
+// write arms the dispatch deadline and resets the server's idle deadline.
+type chunkWriter struct {
+	hub        *Hub
+	rc         *responseController
+	debugLevel bool
+
+	// chunk is a lone event's own bytes until a second one is joined into pooled.
+	chunk  []byte
+	joined bool
+	pooled *[]byte
+	// updates are logged once the batch is flushed and its deadline cleared.
+	updates []*Update
+}
+
+func (w *chunkWriter) add(ctx context.Context, u *Update) bool {
+	event := u.serializedEvent()
+
+	if len(w.chunk) > 0 && len(w.chunk)+len(event) > maxChunkSize && !w.write(ctx) {
 		return false
 	}
 
-	if _, err := rc.rw.Write(event); err != nil { //nolint:gosec // text/event-stream is never rendered as HTML
-		h.handleWriterError(ctx, err, "Error while writing update")
+	switch {
+	case len(w.chunk) == 0:
+		w.chunk = event
+	case !w.joined:
+		if w.pooled == nil {
+			w.pooled, _ = chunkPool.Get().(*[]byte)
+		}
 
-		return false
+		w.chunk = append(append((*w.pooled)[:0], w.chunk...), event...)
+		w.joined = true
+	default:
+		w.chunk = append(w.chunk, event...)
 	}
 
-	if debugLevel {
-		h.logger.LogAttrs(ctx, slog.LevelDebug, "Update sent", slog.Any("update", update))
+	if w.debugLevel {
+		w.updates = append(w.updates, u)
+	}
+
+	// A full chunk, or an update too large to share one, is written without waiting for the next update.
+	if len(w.chunk) >= maxChunkSize {
+		return w.write(ctx)
 	}
 
 	return true
+}
+
+// write checks the deadlines before each chunk, as a batch may outlast exp.
+func (w *chunkWriter) write(ctx context.Context) bool {
+	if len(w.chunk) == 0 {
+		return true
+	}
+
+	if !w.rc.prepareWrite(ctx) {
+		return false
+	}
+
+	if _, err := w.rc.rw.Write(w.chunk); err != nil { //nolint:gosec // text/event-stream is never rendered as HTML
+		w.hub.handleWriterError(ctx, err, "Error while writing update")
+
+		return false
+	}
+
+	w.chunk, w.joined = nil, false
+
+	return true
+}
+
+func (w *chunkWriter) logSent(ctx context.Context) {
+	for _, u := range w.updates {
+		w.hub.logger.LogAttrs(ctx, slog.LevelDebug, "Update sent", slog.Any("update", u))
+	}
+}
+
+func (w *chunkWriter) release() {
+	if w.pooled != nil {
+		chunkPool.Put(w.pooled)
+	}
 }
 
 func (h *Hub) shutdown(ctx context.Context, s *LocalSubscriber) {
