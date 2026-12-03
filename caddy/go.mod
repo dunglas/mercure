@@ -1,3 +1,4 @@
+// Licensed under AGPL-3.0-only with the Mercure Library Exception, see COPYRIGHT.
 module github.com/dunglas/mercure/caddy
 
 go 1.27.3

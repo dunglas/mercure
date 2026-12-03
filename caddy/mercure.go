@@ -1,3 +1,6 @@
+// Copyright (c) Kévin Dunglas <kevin@dunglas.dev>, https://mercure.rocks
+// Licensed under AGPL-3.0-only with the Mercure Library Exception, see COPYRIGHT.
+
 // Package caddy provides a handler for Caddy Server (https://caddyserver.com/)
 // allowing to transform any Caddy instance into a Mercure hub.
 package caddy

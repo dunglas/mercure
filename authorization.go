@@ -1,3 +1,6 @@
+// Copyright (c) Kévin Dunglas <kevin@dunglas.dev>, https://mercure.rocks
+// Licensed under AGPL-3.0-only with the Mercure Library Exception, see COPYRIGHT.
+
 package mercure
 
 import (
@@ -79,7 +82,7 @@ var (
 
 // wildcard has been copied from https://github.com/rs/cors/blob/1084d89a16921942356d1c831fbe523426cf836e/utils.go
 // Copyright (c) 2014 Olivier Poitrey <rs@dailymotion.com>
-// MIT licensed.
+// MIT licensed, see NOTICE.
 type wildcard struct {
 	prefix string
 	suffix string

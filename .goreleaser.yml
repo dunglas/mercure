@@ -2,6 +2,7 @@ version: 2
 before:
   hooks:
     - go mod tidy
+    - ./third-party-licenses.sh
 checksum:
   name_template: "checksums.txt"
 snapshot:
@@ -56,6 +57,8 @@ archives:
     files:
       - COPYRIGHT
       - LICENSE
+      - NOTICE
+      - THIRD_PARTY_LICENSES.md
       - README.md
       - Caddyfile
     format_overrides:
@@ -84,6 +87,10 @@ dockers_v2:
       org.opencontainers.image.created: "{{ .Date }}"
     extra_files:
       - Caddyfile
+      - COPYRIGHT
+      - LICENSE
+      - NOTICE
+      - THIRD_PARTY_LICENSES.md
 nfpms:
   - id: linux_packages
     package_name: mercure
@@ -96,10 +103,19 @@ nfpms:
       - rpm
     maintainer: "Kévin Dunglas <kevin@dunglas.dev>"
     description: "An open, easy, fast, reliable and battery-efficient solution for real-time communications."
-    license: "AGPL-3.0-or-later"
+    license: "AGPL-3.0-only"
     vendor: "Dunglas Services SAS"
     homepage: "https://mercure.rocks"
     bindir: /usr/bin
+    contents:
+      - src: COPYRIGHT
+        dst: /usr/share/doc/mercure/COPYRIGHT
+      - src: LICENSE
+        dst: /usr/share/doc/mercure/LICENSE
+      - src: NOTICE
+        dst: /usr/share/doc/mercure/NOTICE
+      - src: THIRD_PARTY_LICENSES.md
+        dst: /usr/share/doc/mercure/THIRD_PARTY_LICENSES.md
 signs:
   - artifacts: checksum
     args:

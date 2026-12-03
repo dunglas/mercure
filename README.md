@@ -30,7 +30,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License and Copyright
 
-See [license information](https://mercure.rocks/docs/hub/license).
+AGPL-3.0 with the Mercure Library Exception, which lets proprietary applications embed the hub. See [license information](https://mercure.rocks/docs/hub/license).
 
 ## Credits
 

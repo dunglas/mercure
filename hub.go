@@ -1,3 +1,6 @@
+// Copyright (c) Kévin Dunglas <kevin@dunglas.dev>, https://mercure.rocks
+// Licensed under AGPL-3.0-only with the Mercure Library Exception, see COPYRIGHT.
+
 // Package mercure helps implement the Mercure protocol (https://mercure.rocks) in Go projects.
 // It provides an implementation of a Mercure hub as an HTTP handler.
 package mercure
@@ -345,7 +348,7 @@ func WithPublishOrigins(origins []string) Option {
 
 		// wildcard support has been adapted from https://github.com/rs/cors/blob/1084d89a16921942356d1c831fbe523426cf836e/cors.go#L171
 		// Copyright (c) 2014 Olivier Poitrey <rs@dailymotion.com>
-		// MIT licensed.
+		// MIT licensed, see NOTICE.
 		for _, origin := range origins {
 			// Note: for origins matching, the spec requires a case-sensitive matching.
 			// As it may error-prone, we chose to ignore the spec here.
