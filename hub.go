@@ -1,3 +1,6 @@
+// Copyright (c) Kévin Dunglas <kevin@dunglas.dev>, https://mercure.rocks
+// Licensed under AGPL-3.0-only with the Mercure Library Exception, see COPYRIGHT.
+
 // Package mercure helps implement the Mercure protocol (https://mercure.rocks) in Go projects.
 // It provides an implementation of a Mercure hub as an HTTP handler.
 package mercure
