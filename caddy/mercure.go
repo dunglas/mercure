@@ -96,6 +96,10 @@ type IssuerConfig struct {
 	// Identifier is the exact token iss claim value (RFC 9068 §4).
 	Identifier string `json:"identifier,omitempty"`
 
+	// Self trusts the hub's own public URL instead of Identifier, which must be
+	// empty. An issuer block without an identifier sets it.
+	Self bool `json:"self,omitempty"`
+
 	// AuthorizationServer advertises this issuer in the hub's RFC 9728
 	// protected resource metadata. Leave false for self-issued tokens.
 	AuthorizationServer bool `json:"authorization_server,omitempty"`
@@ -803,15 +807,28 @@ func (m *Mercure) registerUnnamedHub(ctx caddy.Context) error {
 	return nil
 }
 
-// parseIssuerBlock parses an "issuer <identifier> { ... }" Caddyfile block.
+// label names the issuer in errors and logs.
+func (ic IssuerConfig) label() string {
+	if ic.Self {
+		return "self"
+	}
+
+	return ic.Identifier
+}
+
+// parseIssuerBlock parses an "issuer [<identifier>] { ... }" Caddyfile block.
 func parseIssuerBlock(d *caddyfile.Dispenser) (IssuerConfig, error) {
 	var ic IssuerConfig
 
-	if !d.NextArg() {
-		return ic, d.ArgErr() //nolint:wrapcheck
+	if d.NextArg() {
+		ic.Identifier = d.Val()
+	} else {
+		ic.Self = true
 	}
 
-	ic.Identifier = d.Val()
+	if d.NextArg() {
+		return ic, d.Errf("issuer takes one identifier, got %q too: repeat the issuer block to trust several issuers", d.Val()) //nolint:wrapcheck
+	}
 
 	for d.NextBlock(1) {
 		switch d.Val() {
@@ -988,11 +1005,11 @@ func (m *Mercure) populateJWTConfig(ctx caddy.Context) error {
 		iss := &m.Issuers[i]
 
 		if err := normalizeJWT(repl, &iss.Publisher.JWT, iss.Publisher.JWKSURL, "publisher"); err != nil {
-			return fmt.Errorf("issuer %q: %w", iss.Identifier, err)
+			return fmt.Errorf("issuer %q: %w", iss.label(), err)
 		}
 
 		if err := normalizeJWT(repl, &iss.Subscriber.JWT, iss.Subscriber.JWKSURL, "subscriber"); err != nil {
-			return fmt.Errorf("issuer %q: %w", iss.Identifier, err)
+			return fmt.Errorf("issuer %q: %w", iss.label(), err)
 		}
 
 		if iss.Publisher.isSet() {
@@ -1041,8 +1058,8 @@ func (m *Mercure) populateJWTConfig(ctx caddy.Context) error {
 func (m *Mercure) warnAboutWellKnownKeys(ctx context.Context) {
 	keys := map[string]string{"publisher": m.PublisherJWT.Key, "subscriber": m.SubscriberJWT.Key}
 	for _, iss := range m.Issuers {
-		keys["issuer "+iss.Identifier+" publisher"] = iss.Publisher.JWT.Key
-		keys["issuer "+iss.Identifier+" subscriber"] = iss.Subscriber.JWT.Key
+		keys["issuer "+iss.label()+" publisher"] = iss.Publisher.JWT.Key
+		keys["issuer "+iss.label()+" subscriber"] = iss.Subscriber.JWT.Key
 	}
 
 	for role, key := range keys {
@@ -1070,8 +1087,8 @@ func (m *Mercure) buildVerifier(ctx context.Context, c VerifierConfig, role stri
 
 // buildIssuer builds one mercure.Issuer, skipping the verifier for an
 // unconfigured role.
-func (m *Mercure) buildIssuer(ctx context.Context, id string, authServer bool, pub, sub VerifierConfig) (mercure.Issuer, error) {
-	issuer := mercure.Issuer{Identifier: id, AuthorizationServer: authServer}
+func (m *Mercure) buildIssuer(ctx context.Context, id string, self, authServer bool, pub, sub VerifierConfig) (mercure.Issuer, error) {
+	issuer := mercure.Issuer{Identifier: id, AuthorizationServer: authServer, Self: self}
 
 	if pub.isSet() {
 		v, err := m.buildVerifier(ctx, pub, "publisher")
@@ -1129,7 +1146,7 @@ func (m *Mercure) buildIssuers(ctx context.Context) ([]mercure.Issuer, error) {
 	issuers := make([]mercure.Issuer, 0, len(m.Issuers)+1)
 
 	for _, ic := range m.Issuers {
-		issuer, err := m.buildIssuer(ctx, ic.Identifier, ic.AuthorizationServer, ic.Publisher, ic.Subscriber)
+		issuer, err := m.buildIssuer(ctx, ic.Identifier, ic.Self, ic.AuthorizationServer, ic.Publisher, ic.Subscriber)
 		if err != nil {
 			return nil, err
 		}
@@ -1140,7 +1157,7 @@ func (m *Mercure) buildIssuers(ctx context.Context) ([]mercure.Issuer, error) {
 	legacyPub, legacySub := m.legacyVerifiers()
 
 	if legacyPub.isSet() || legacySub.isSet() {
-		issuer, err := m.buildIssuer(ctx, "", false, legacyPub, legacySub)
+		issuer, err := m.buildIssuer(ctx, "", false, false, legacyPub, legacySub)
 		if err != nil {
 			return nil, err
 		}
@@ -1207,8 +1224,17 @@ func (m *Mercure) playgroundTokenFunc() func(string) (string, error) {
 	}
 
 	return func(resourceIdentifier string) (string, error) {
+		iss := id
+		if iss == "" {
+			// The self issuer and the implicit one both accept the hub's origin.
+			iss = resourceIdentifier
+			if u, err := url.Parse(resourceIdentifier); err == nil && u.Host != "" {
+				iss = u.Scheme + "://" + u.Host
+			}
+		}
+
 		p := tokenParams{
-			iss:       id,
+			iss:       iss,
 			aud:       resourceIdentifier,
 			key:       sub.Key,
 			alg:       sub.Alg,

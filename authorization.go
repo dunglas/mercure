@@ -197,7 +197,15 @@ func jwtParserOptions(algs []string, expectedAudience string, legacy bool) []jwt
 // did not check iss; other tokens only when that issuer is the implicit one of
 // the deprecated top-level directives, which has no identifier to match.
 func (h *Hub) soleIssuerFallback(legacy bool) bool {
-	if !h.compatClaimsEnabled() || len(h.issuers) != 1 {
+	if !h.compatClaimsEnabled() {
+		return false
+	}
+
+	if h.selfIssuer != nil {
+		return legacy && len(h.issuers) == 0
+	}
+
+	if len(h.issuers) != 1 {
 		return false
 	}
 
@@ -206,19 +214,71 @@ func (h *Hub) soleIssuerFallback(legacy bool) bool {
 	return legacy || implicit
 }
 
+// lookupIssuer returns the verifier bound to issuer. The self issuer answers to
+// the hub's resource identifier for this request (resourceIdentifier) and to
+// its origin, the form self-issued tokens conventionally carry.
+func (h *Hub) lookupIssuer(issuer, resourceIdentifier string) (issuerVerifier, bool) {
+	if iv, ok := h.issuers[issuer]; ok {
+		return iv, true
+	}
+
+	if h.selfIssuer == nil || issuer == "" || resourceIdentifier == "" {
+		return issuerVerifier{}, false
+	}
+
+	if slices.Contains(selfIssuerForms(resourceIdentifier), issuer) {
+		return *h.selfIssuer, true
+	}
+
+	return issuerVerifier{}, false
+}
+
+// selfIssuerForms returns the iss values the self issuer accepts: the hub's
+// origin, the form self-issued tokens conventionally carry, and its full URL.
+func selfIssuerForms(resourceIdentifier string) []string {
+	if u, err := url.Parse(resourceIdentifier); err == nil && u.Host != "" {
+		return []string{u.Scheme + "://" + u.Host, resourceIdentifier}
+	}
+
+	return []string{resourceIdentifier}
+}
+
+// errUntrustedIssuer names the issuers the hub trusts for this request, so the
+// logged reason shows which iss a token should carry.
+func (h *Hub) errUntrustedIssuer(issuer, resourceIdentifier string) error {
+	trusted := make([]string, 0, len(h.issuers)+2)
+	for id := range h.issuers {
+		if id != "" {
+			trusted = append(trusted, id)
+		}
+	}
+
+	slices.Sort(trusted)
+
+	if h.selfIssuer != nil && resourceIdentifier != "" {
+		trusted = append(trusted, selfIssuerForms(resourceIdentifier)...)
+	}
+
+	return fmt.Errorf("%w: untrusted issuer %q (trusted: %q)", ErrInvalidJWT, issuer, trusted)
+}
+
 // selectVerifier picks the issuer-specific verifier for a token, using the
 // token's unverified iss claim as a selection hint only. An unverified iss can
 // only select among the issuer bindings established by trusted configuration;
 // it never introduces a key source.
-func (h *Hub) selectVerifier(issuer string, publish, legacy bool) (roleVerifier, error) {
-	iv, ok := h.issuers[issuer]
+func (h *Hub) selectVerifier(issuer, resourceIdentifier string, publish, legacy bool) (roleVerifier, error) {
+	iv, ok := h.lookupIssuer(issuer, resourceIdentifier)
 	if !ok {
 		if !h.soleIssuerFallback(legacy) {
-			return roleVerifier{}, fmt.Errorf("%w: untrusted issuer %q", ErrInvalidJWT, issuer)
+			return roleVerifier{}, h.errUntrustedIssuer(issuer, resourceIdentifier)
 		}
 
-		for _, v := range h.issuers {
-			iv = v
+		if h.selfIssuer != nil {
+			iv = *h.selfIssuer
+		} else {
+			for _, v := range h.issuers {
+				iv = v
+			}
 		}
 	}
 
@@ -280,7 +340,7 @@ func (h *Hub) validateJWT(encodedToken string, publish bool, expectedAudience st
 		return nil, fmt.Errorf("%w: the hub has no resource identifier to check the audience against", ErrInvalidJWT)
 	}
 
-	rv, err := h.selectVerifier(pre.Issuer, publish, legacy)
+	rv, err := h.selectVerifier(pre.Issuer, expectedAudience, publish, legacy)
 	if err != nil {
 		return nil, err
 	}
@@ -311,8 +371,8 @@ func (h *Hub) validateJWT(encodedToken string, publish bool, expectedAudience st
 	// invariant: should selectVerifier ever widen which issuer it falls back to,
 	// this is what still refuses the token. Skipped where that fallback is deliberate.
 	if !h.soleIssuerFallback(legacy) {
-		if _, ok := h.issuers[c.Issuer]; !ok {
-			return nil, fmt.Errorf("%w: untrusted issuer %q", ErrInvalidJWT, c.Issuer)
+		if _, ok := h.lookupIssuer(c.Issuer, expectedAudience); !ok {
+			return nil, h.errUntrustedIssuer(c.Issuer, expectedAudience)
 		}
 	}
 
