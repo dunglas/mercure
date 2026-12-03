@@ -348,7 +348,7 @@ func WithPublishOrigins(origins []string) Option {
 
 		// wildcard support has been adapted from https://github.com/rs/cors/blob/1084d89a16921942356d1c831fbe523426cf836e/cors.go#L171
 		// Copyright (c) 2014 Olivier Poitrey <rs@dailymotion.com>
-		// MIT licensed.
+		// MIT licensed, see NOTICE.
 		for _, origin := range origins {
 			// Note: for origins matching, the spec requires a case-sensitive matching.
 			// As it may error-prone, we chose to ignore the spec here.

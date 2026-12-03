@@ -2,6 +2,7 @@
 *.pyc
 __pycache__
 dist
+/THIRD_PARTY_LICENSES.md
 /caddy/caddy
 /caddy/mercure/mercure
 /caddy/mercure/__debug_bin

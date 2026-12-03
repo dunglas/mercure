@@ -13,6 +13,7 @@ LABEL org.opencontainers.image.vendor="Kévin Dunglas"
 
 COPY ${TARGETPLATFORM}/mercure /usr/bin/caddy
 COPY Caddyfile /etc/caddy/Caddyfile
+COPY COPYRIGHT LICENSE NOTICE THIRD_PARTY_LICENSES.md /usr/share/licenses/mercure/
 
 # Transport-aware readiness check on the Caddy admin API (localhost:2019 by default).
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=5 \

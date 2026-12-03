@@ -82,7 +82,7 @@ var (
 
 // wildcard has been copied from https://github.com/rs/cors/blob/1084d89a16921942356d1c831fbe523426cf836e/utils.go
 // Copyright (c) 2014 Olivier Poitrey <rs@dailymotion.com>
-// MIT licensed.
+// MIT licensed, see NOTICE.
 type wildcard struct {
 	prefix string
 	suffix string
