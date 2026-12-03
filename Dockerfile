@@ -8,7 +8,7 @@ LABEL org.opencontainers.image.description="Real-time made easy"
 LABEL org.opencontainers.image.url=https://mercure.rocks
 LABEL org.opencontainers.image.documentation=https://mercure.rocks/docs/hub/install
 LABEL org.opencontainers.image.source=https://github.com/dunglas/mercure
-LABEL org.opencontainers.image.licenses=AGPL-3.0-or-later
+LABEL org.opencontainers.image.licenses=AGPL-3.0-only
 LABEL org.opencontainers.image.vendor="Kévin Dunglas"
 
 COPY ${TARGETPLATFORM}/mercure /usr/bin/caddy

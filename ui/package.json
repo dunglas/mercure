@@ -2,7 +2,7 @@
   "name": "mercure-debugger",
   "private": true,
   "description": "Third-party assets of the debugger UI, bundled into public/vendor/",
-  "license": "AGPL-3.0-or-later",
+  "license": "AGPL-3.0-only",
   "type": "module",
   "scripts": {
     "vendor": "node vendor.js",

@@ -96,7 +96,7 @@ nfpms:
       - rpm
     maintainer: "Kévin Dunglas <kevin@dunglas.dev>"
     description: "An open, easy, fast, reliable and battery-efficient solution for real-time communications."
-    license: "AGPL-3.0-or-later"
+    license: "AGPL-3.0-only"
     vendor: "Dunglas Services SAS"
     homepage: "https://mercure.rocks"
     bindir: /usr/bin
