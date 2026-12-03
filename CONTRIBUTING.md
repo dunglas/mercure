@@ -3,7 +3,8 @@
 ## License and Copyright Attribution
 
 When you open a Pull Request to the project, you agree to license your code under the [GNU AFFERO GENERAL PUBLIC LICENSE](LICENSE)
-and to transfer the copyright on the submitted code to [Kévin Dunglas](https://dunglas.fr).
+with the Mercure Library Exception (see [COPYRIGHT](COPYRIGHT)).
+On your first Pull Request, the CLA assistant bot asks you to sign the [Contributor License Agreement](https://cla-assistant.io/dunglas/mercure).
 
 Be sure to have the right to do that (if you are a professional, ask your company)!
 

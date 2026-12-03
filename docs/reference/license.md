@@ -54,7 +54,7 @@ Prefer managed hosting? **[Mercure Cloud](https://mercure.rocks/pricing)** lets 
 
 ## Contributing to the Mercure.rocks hub
 
-Contributions are welcome under AGPL-3.0. By submitting a pull request you agree to license your contribution under the same terms as the rest of the project. See [CONTRIBUTING.md](https://github.com/dunglas/mercure/blob/main/CONTRIBUTING.md) for the development workflow.
+Contributions are welcome under AGPL-3.0 with the Mercure Library Exception. On your first pull request, the CLA assistant asks you to sign the [Contributor License Agreement](https://cla-assistant.io/dunglas/mercure). It grants Kévin Dunglas a license to your contribution with the right to sublicense it, so the hub can be offered under the AGPL with the exception and under commercial licenses. See [CONTRIBUTING.md](https://github.com/dunglas/mercure/blob/main/CONTRIBUTING.md) for the development workflow.
 
 ## Mercure patent grant
 
