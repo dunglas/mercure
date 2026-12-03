@@ -23,3 +23,147 @@ provision or manage the Program for the purpose of enabling third-party
 users to interact with the Program remotely through a computer network,
 and any such software that is added to or combined with the Program
 constitutes modification that produces a work based on the Program.
+
+Mercure Library Exception, version 1.0
+
+Additional permission under GNU AGPL version 3 section 7
+
+As an additional permission under section 7 of the License, Kévin Dunglas
+(the "Licensor"), who holds or may sublicense the copyright in the Library,
+grants you the permissions below.
+
+0. Definitions.
+
+"License" means the GNU Affero General Public License, version 3.
+
+"Released Library" means the source files, including embedded assets, of
+the Go modules github.com/dunglas/mercure and github.com/dunglas/mercure/caddy,
+and of later major versions of those module paths, as published by the
+Licensor in releases that include this exception. Adding this
+exception to other material does not extend it to that material.
+
+"Library" means the Released Library and any copy of it, with or without
+Library Modifications.
+
+"Library Modification" means any adaptation of the Released Library, in
+source or object form, at build time or at run time, other than through
+the Exported API. This includes changing, adding, removing or replacing
+files in its packages, and changes applied through a fork, a replace
+directive, a vendored copy, a build overlay, a code generator or a binary
+patch. Selecting build tags and configuration options that the Released
+Library provides, and vendoring it unmodified, are not Library
+Modifications.
+
+"Exported API" means the exported identifiers of the Released Library: its
+packages and their exported types, functions, methods, fields, constants,
+variables and interfaces. Identifiers that a Library Modification adds or
+exports are not part of the Exported API.
+
+"Independent Module" means code, in any programming language, that is not
+otherwise based on the Library and that interacts with the Library only
+through the Exported API, directly or through bindings, wrappers or
+foreign-function interfaces that themselves use only the Exported API.
+Using the Exported API does not by itself make code based on the Library.
+Code is not an Independent Module if it:
+
+  a) incorporates or adapts copyrightable expression from the Library in a
+     way that requires copyright permission;
+
+  b) reads or writes unexported identifiers of the Library to alter or
+     extend its behavior, for example through go:linkname, the unsafe
+     package or reflection; or
+
+  c) provides transport behavior to the Library, that is storing,
+     dispatching or replaying updates, or tracking subscribers, whether it
+     implements a transport interface declared by the Library directly or
+     supplies that behavior through an adapter. Code that wraps a transport
+     included in the Released Library and leaves storage, dispatch and
+     subscriber tracking to it, such as code that only logs, measures or
+     traces calls, does not provide transport behavior, and neither does a
+     general-purpose storage or messaging system that a transport uses.
+
+"Combined Work" means a work produced by compiling or linking the Library,
+statically or dynamically, with one or more Independent Modules, including
+a single executable file.
+
+"Hub Product" means a program or service, or a separately usable feature
+of a larger one, whether distributed or hosted, whose primary function is
+to let third parties publish or receive updates for applications developed
+by those third parties, such as a Mercure hub distribution or a hosted
+Mercure hub service. A dashboard, proxy or management layer added by its
+provider does not change that classification. A hub that only delivers
+updates for applications developed by you or for you, including
+applications you distribute to others, is not a Hub Product.
+
+1. Grant of Additional Permission.
+
+You may convey or otherwise propagate a Combined Work, and let users
+interact with it remotely through a computer network, under terms of your
+choice for the Independent Modules, provided that:
+
+  a) for the Library, you comply with the License as modified by this
+     exception;
+
+  b) if the Combined Work includes Library Modifications, whoever made
+     them, you license them under the License together with this
+     exception, and make the Corresponding Source of the Library, excluding
+     the Independent Modules, available as section 6 of the License
+     requires to every recipient of the Combined Work, and as section 13 of
+     the License requires to every user interacting with it remotely
+     through a computer network;
+
+  c) all code combined with the Library is either an Independent Module or
+     made available under the License as part of the Library's
+     Corresponding Source; and
+
+  d) neither the Combined Work nor a service you operate with it is a Hub
+     Product.
+
+2. Scope of the License for Combined Works.
+
+For a Combined Work that meets section 1:
+
+  a) the Independent Modules are not part of the Corresponding Source
+     required by sections 6 and 13 of the License, and combining the
+     Library with Independent Modules is not, by itself, a modification of
+     the Library for the purpose of section 13;
+
+  b) sections 5(c) and 10 of the License do not extend to the Independent
+     Modules, and you may convey the Combined Work in object code under
+     terms of your choice, provided those terms do not restrict the rights
+     the License gives recipients in the Library;
+
+  c) section 6 of the License does not require Installation Information
+     for the Combined Work; and
+
+  d) if the Library has no Library Modifications, a notice accompanying the
+     object code that names the module path and exact version of the
+     Library, and links to its source as published by the Licensor,
+     satisfies the obligation to provide the Library's
+     Corresponding Source. If that source stops being available there, you
+     must provide it as section 6 of the License requires.
+
+3. Clarification Statement.
+
+Nothing in the clarification statement above makes the Independent Modules
+of a Combined Work that meets section 1, or software that only starts,
+configures or communicates with an unmodified Library running as a
+separate program, part of the Library's Corresponding Source, unless that
+software is part of a Hub Product. This exception grants no permission for
+a Hub Product.
+
+4. No Weakening of Copyleft.
+
+This exception does not permit conveying Library Modifications, or making
+them available over a network, under terms other than the License. Except
+as stated here, the License applies to the Library in full. If you do not
+meet the conditions of section 1, this exception does not apply and the
+License governs the whole work. As section 7 of the License allows, you
+may remove this exception from a copy of the Library you convey; that copy,
+and Combined Works built from it, are then governed by the License alone.
+
+5. Third-Party Material.
+
+This exception covers only material that the Licensor holds or may
+sublicense. Third-party code included in the Library remains under its own
+license.

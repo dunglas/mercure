@@ -1,3 +1,4 @@
+// Licensed under AGPL-3.0 with the Mercure Library Exception, see COPYRIGHT.
 module github.com/dunglas/mercure
 
 go 1.27.0
