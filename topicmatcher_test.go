@@ -150,6 +150,8 @@ func TestMatchCacheBoundedByWeight(t *testing.T) {
 		)
 	}
 
+	tms.matchCache.CleanUp()
+
 	var weight, heaviest int
 
 	tms.matchCache.All()(func(k matchCacheKey, v bool) bool {
