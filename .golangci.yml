@@ -13,6 +13,14 @@ run:
 linters:
   default: all
   settings:
+    goheader:
+      # A regexp value keeps the non-ASCII name intact in --fix output (go-header v0.5.0 bug).
+      values:
+        regexp:
+          AUTHOR: Kévin Dunglas
+      template: |-
+        Copyright (c) {{ AUTHOR }} <kevin@dunglas.dev>, https://mercure.rocks
+        Licensed under AGPL-3.0-only with the Mercure Library Exception, see COPYRIGHT.
     gomoddirectives:
       replace-local: true
     ireturn:
