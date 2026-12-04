@@ -73,10 +73,19 @@ func newFilterKey(topics []string, private bool) filterKey {
 	return key
 }
 
+// MatchAny returns the subscribers u must be dispatched to, which then share
+// its serialized event. No subscriber may have received u before.
 func (sl *SubscriberList) MatchAny(u *Update) []*LocalSubscriber {
-	return sl.skipfilter.MatchFunc(newFilterKey(u.Topics, u.Private), func(s *LocalSubscriber) bool {
+	subscribers := sl.skipfilter.MatchFunc(newFilterKey(u.Topics, u.Private), func(s *LocalSubscriber) bool {
 		return s.MatchTopics(u.Topics, u.Private)
 	})
+
+	// Set by the first fan-out with readers, so that publishing u again never races with them.
+	if len(subscribers) > 0 {
+		u.cacheEvent()
+	}
+
+	return subscribers
 }
 
 func (sl *SubscriberList) Walk(start uint64, callback func(s *LocalSubscriber) bool) uint64 {

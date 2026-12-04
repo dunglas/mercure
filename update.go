@@ -5,6 +5,8 @@ package mercure
 
 import (
 	"log/slog"
+	"sync"
+	"sync/atomic"
 	"uuid"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -27,6 +29,17 @@ type Update struct {
 
 	// To print debug information
 	Debug bool
+
+	// Shared by the subscribers of the update: the same Update may be fanned out from several goroutines.
+	eventCache atomic.Pointer[eventCache]
+}
+
+// eventCache holds the event serialized once for all the subscribers of an update.
+type eventCache struct {
+	// event is never changed: a changed copy gets its own cache.
+	event Event
+	once  sync.Once
+	bytes []byte
 }
 
 func (u *Update) LogValue() slog.Value {
@@ -43,12 +56,6 @@ func (u *Update) LogValue() slog.Value {
 	}
 
 	return slog.GroupValue(attrs...)
-}
-
-type serializedUpdate struct {
-	*Update
-
-	event string
 }
 
 // AssignUUID generates a new UUID an assign it to the given update if no ID is already set.
@@ -71,6 +78,21 @@ func (u *Update) SpanAttributes() []attribute.KeyValue {
 	)
 }
 
-func newSerializedUpdate(u *Update) *serializedUpdate {
-	return &serializedUpdate{u, u.String()}
+// cacheEvent lets the subscribers of u share its serialized event. It must be called before fan-out.
+func (u *Update) cacheEvent() {
+	if c := u.eventCache.Load(); c == nil || c.event != u.Event {
+		u.eventCache.CompareAndSwap(c, &eventCache{event: u.Event})
+	}
+}
+
+// serializedEvent returns the update in the text/event-stream format.
+func (u *Update) serializedEvent() []byte {
+	c := u.eventCache.Load()
+	if c == nil || c.event != u.Event {
+		return []byte(u.String())
+	}
+
+	c.once.Do(func() { c.bytes = []byte(c.event.String()) })
+
+	return c.bytes
 }
