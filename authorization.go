@@ -274,7 +274,7 @@ func (h *Hub) selectTokenVerifier(t *jwt.Token, publish bool, expectedAudience s
 		return roleVerifier{}, false, err
 	}
 
-	if alg := t.Method.Alg(); len(rv.algorithms) > 0 && !slices.Contains(rv.algorithms, alg) {
+	if alg := t.Method.Alg(); !slices.Contains(rv.algorithms, alg) {
 		return roleVerifier{}, false, fmt.Errorf("%w: %w: signing method %s is invalid", ErrInvalidJWT, jwt.ErrTokenSignatureInvalid, alg)
 	}
 

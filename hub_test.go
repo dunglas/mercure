@@ -593,6 +593,20 @@ func TestNewHubDefaultJWTAlgorithms(t *testing.T) {
 	assert.False(t, called)
 }
 
+// A verifier without an algorithm allowlist accepts no token, never the header's algorithm.
+func TestEmptyJWTAlgorithmsRejectsToken(t *testing.T) {
+	t.Parallel()
+
+	h := createDummy(t)
+	iv := h.issuers[testIssuer]
+	iv.publisher.algorithms = nil
+	h.issuers[testIssuer] = iv
+
+	_, err := h.validateJWT(createDummyAuthorizedJWT(rolePublisher, []string{"foo"}), true, testResourceIdentifier)
+	require.ErrorIs(t, err, ErrInvalidJWT)
+	require.ErrorIs(t, err, jwt.ErrTokenSignatureInvalid)
+}
+
 // TestCompatModeDefaultJWTAlgorithms ensures the asymmetric-only default
 // allowlist is applied to a bare key function in compatibility mode too: a
 // relaxed protocol version must not reopen the algorithm-confusion hole.
