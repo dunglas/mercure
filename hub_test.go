@@ -565,24 +565,46 @@ func TestNewHubDerivesPatternBaseFromResourceIdentifier(t *testing.T) {
 func TestNewHubDefaultJWTAlgorithms(t *testing.T) {
 	t.Parallel()
 
+	called := false
+
 	h, err := NewHub(t.Context(),
 		WithResourceIdentifier(testResourceIdentifier),
 		WithIssuers([]Issuer{{
 			Identifier: testIssuer,
-			Subscriber: KeyFunc{Keyfunc: func(*jwt.Token) (any, error) { return []byte("subscriber"), nil }},
+			Subscriber: KeyFunc{Keyfunc: func(*jwt.Token) (any, error) {
+				called = true
+
+				return []byte("subscriber"), nil
+			}},
 		}}),
 	)
 	require.NoError(t, err)
 	assert.Equal(t, defaultJWTAlgorithms, h.issuers[testIssuer].subscriber.algorithms)
 	assert.Empty(t, h.issuers[testIssuer].publisher.algorithms)
 
-	// An HS256 token is rejected even though the key function would return
-	// the right secret: the algorithm is not in the default allowlist.
+	// An HS256 token is rejected before the key function runs, though it
+	// would return the right secret: the algorithm is not in the default allowlist.
 	r, _ := http.NewRequest(http.MethodGet, defaultHubURL, nil)
 	r.Header.Add("Authorization", bearerPrefix+createDummyAuthorizedJWT(roleSubscriber, []string{"foo"}))
 
 	_, err = h.authorize(r, false)
 	require.ErrorIs(t, err, ErrInvalidJWT)
+	require.ErrorIs(t, err, jwt.ErrTokenSignatureInvalid)
+	assert.False(t, called)
+}
+
+// A verifier without an algorithm allowlist accepts no token, never the header's algorithm.
+func TestEmptyJWTAlgorithmsRejectsToken(t *testing.T) {
+	t.Parallel()
+
+	h := createDummy(t)
+	iv := h.issuers[testIssuer]
+	iv.publisher.algorithms = nil
+	h.issuers[testIssuer] = iv
+
+	_, err := h.validateJWT(createDummyAuthorizedJWT(rolePublisher, []string{"foo"}), true, testResourceIdentifier)
+	require.ErrorIs(t, err, ErrInvalidJWT)
+	require.ErrorIs(t, err, jwt.ErrTokenSignatureInvalid)
 }
 
 // TestCompatModeDefaultJWTAlgorithms ensures the asymmetric-only default
