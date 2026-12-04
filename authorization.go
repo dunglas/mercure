@@ -171,25 +171,16 @@ func (h *Hub) authorize(r *http.Request, publish bool) (*claims, error) { //noli
 	return nil, fmt.Errorf("%q: %w", origin, ErrOriginNotAllowed)
 }
 
-// jwtParserOptions returns the RFC 9068 parser checks: a required audience
+// claimsValidator returns the RFC 9068 claim checks: a required audience
 // matching the hub's per-request resource identifier (expectedAudience, never
-// empty: validateJWT refuses that) and a required exp. Legacy tokens (see
-// validateJWT) skip them. The accepted algorithms are pinned here (RFC 8725)
-// so the algorithm can never be taken from the token header: they come from
-// the selected issuer's Verifier (a Static pins its one algorithm, a KeyFunc
-// its allowlist, defaulting to the asymmetric algorithms).
-func jwtParserOptions(algs []string, expectedAudience string, legacy bool) []jwt.ParserOption {
-	var opts []jwt.ParserOption
-
-	if len(algs) > 0 {
-		opts = append(opts, jwt.WithValidMethods(algs))
-	}
-
+// empty: selectTokenVerifier refuses that) and a required exp. Legacy tokens
+// (see selectTokenVerifier) skip them.
+func claimsValidator(expectedAudience string, legacy bool) *jwt.Validator {
 	if legacy {
-		return opts
+		return jwt.NewValidator()
 	}
 
-	return append(opts, jwt.WithExpirationRequired(), jwt.WithAudience(expectedAudience))
+	return jwt.NewValidator(jwt.WithExpirationRequired(), jwt.WithAudience(expectedAudience))
 }
 
 // soleIssuerFallback reports whether a token whose iss names no configured
@@ -258,6 +249,78 @@ func checkAccessTokenProfile(token *jwt.Token, c *claims) error {
 	return nil
 }
 
+// selectTokenVerifier picks the verifier from a token whose signature is not
+// checked yet. Its claims only select among the configured issuers, and the
+// verifier pins the accepted algorithms (RFC 8725): a Static its one algorithm,
+// a KeyFunc its allowlist, defaulting to the asymmetric algorithms.
+func (h *Hub) selectTokenVerifier(t *jwt.Token, publish bool, expectedAudience string) (roleVerifier, bool, error) {
+	c, ok := t.Claims.(*claims)
+	if !ok {
+		return roleVerifier{}, false, ErrInvalidJWT
+	}
+
+	// Compatibility mode relaxes RFC 9068 only for tokens in the 0.x format, so
+	// a token minted for 1.x or for another purpose gets every check.
+	legacy := h.compatClaimsEnabled() && len(c.AuthorizationDetails) == 0 && c.hasLegacyClaim()
+
+	// Fail closed: with no identity to bind the token to, validating without an
+	// audience accepts one audienced anywhere, or carrying no aud at all.
+	if expectedAudience == "" && !legacy {
+		return roleVerifier{}, false, fmt.Errorf("%w: the hub has no resource identifier to check the audience against", ErrInvalidJWT)
+	}
+
+	rv, err := h.selectVerifier(c.Issuer, publish, legacy)
+	if err != nil {
+		return roleVerifier{}, false, err
+	}
+
+	if alg := t.Method.Alg(); len(rv.algorithms) > 0 && !slices.Contains(rv.algorithms, alg) {
+		return roleVerifier{}, false, fmt.Errorf("%w: %w: signing method %s is invalid", ErrInvalidJWT, jwt.ErrTokenSignatureInvalid, alg)
+	}
+
+	return rv, legacy, nil
+}
+
+// parseJWT verifies the signature of an access token with the verifier its
+// claims select, then checks the claims that verifier calls for. The claims
+// are decoded once: the same ones select the verifier and are validated.
+func (h *Hub) parseJWT(encodedToken string, publish bool, expectedAudience string) (*jwt.Token, *claims, bool, error) {
+	var (
+		legacy    bool
+		selectErr error
+	)
+
+	// Claim checks wait for the verifier: which apply depends on it.
+	token, err := jwt.NewParser(jwt.WithoutClaimsValidation()).ParseWithClaims(encodedToken, &claims{}, func(t *jwt.Token) (any, error) {
+		var rv roleVerifier
+		if rv, legacy, selectErr = h.selectTokenVerifier(t, publish, expectedAudience); selectErr != nil {
+			return nil, selectErr
+		}
+
+		return rv.keyfunc(t)
+	})
+	if err != nil {
+		if selectErr != nil {
+			return nil, nil, false, selectErr
+		}
+
+		// Signature and algorithm failures are invalid-token conditions;
+		// classify them as such for RFC 6750.
+		return nil, nil, false, fmt.Errorf("%w: %w", ErrInvalidJWT, err)
+	}
+
+	c, ok := token.Claims.(*claims)
+	if !ok || !token.Valid {
+		return nil, nil, false, ErrInvalidJWT
+	}
+
+	if err := claimsValidator(expectedAudience, legacy).Validate(c); err != nil {
+		return nil, nil, false, fmt.Errorf("%w: %w: %w", ErrInvalidJWT, jwt.ErrTokenInvalidClaims, err)
+	}
+
+	return token, c, legacy, nil
+}
+
 // validateJWT parses and validates an access token, returning its claims with
 // the mercure authorization details resolved into c.authz.
 func (h *Hub) validateJWT(encodedToken string, publish bool, expectedAudience string) (*claims, error) {
@@ -265,36 +328,9 @@ func (h *Hub) validateJWT(encodedToken string, publish bool, expectedAudience st
 		return nil, fmt.Errorf("%w: the token exceeds %d bytes", ErrInvalidJWT, maxCompactJWSLen)
 	}
 
-	var pre claims
-	if _, _, err := jwt.NewParser().ParseUnverified(encodedToken, &pre); err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrInvalidJWT, err)
-	}
-
-	// Compatibility mode relaxes RFC 9068 only for tokens in the 0.x format, so
-	// a token minted for 1.x or for another purpose gets every check.
-	legacy := h.compatClaimsEnabled() && len(pre.AuthorizationDetails) == 0 && pre.hasLegacyClaim()
-
-	// Fail closed: with no identity to bind the token to, parsing without
-	// jwt.WithAudience accepts one audienced anywhere, or carrying no aud at all.
-	if expectedAudience == "" && !legacy {
-		return nil, fmt.Errorf("%w: the hub has no resource identifier to check the audience against", ErrInvalidJWT)
-	}
-
-	rv, err := h.selectVerifier(pre.Issuer, publish, legacy)
+	token, c, legacy, err := h.parseJWT(encodedToken, publish, expectedAudience)
 	if err != nil {
 		return nil, err
-	}
-
-	token, err := jwt.ParseWithClaims(encodedToken, &claims{}, rv.keyfunc, jwtParserOptions(rv.algorithms, expectedAudience, legacy)...)
-	if err != nil {
-		// Signature, audience, expiration and algorithm failures are all
-		// invalid-token conditions; classify them as such for RFC 6750.
-		return nil, fmt.Errorf("%w: %w", ErrInvalidJWT, err)
-	}
-
-	c, ok := token.Claims.(*claims)
-	if !ok || !token.Valid {
-		return nil, ErrInvalidJWT
 	}
 
 	if !legacy {
@@ -304,12 +340,9 @@ func (h *Hub) validateJWT(encodedToken string, publish bool, expectedAudience st
 	}
 
 	// RFC 9068 §4: the verified issuer must be one of the configured issuers.
-	// What actually prevents a token signed for one trusted issuer from being
-	// accepted under another is selectVerifier, which looks the issuer up before
-	// choosing a keyfunc and rejects an unknown one; both parses decode the same
-	// payload, so this lookup cannot fail today. It is kept as a guard on that
-	// invariant: should selectVerifier ever widen which issuer it falls back to,
-	// this is what still refuses the token. Skipped where that fallback is deliberate.
+	// selectTokenVerifier already looked it up in these very claims, so this
+	// cannot fail today; it still refuses the token should selectVerifier ever
+	// widen which issuer it falls back to. Skipped where that fallback is deliberate.
 	if !h.soleIssuerFallback(legacy) {
 		if _, ok := h.issuers[c.Issuer]; !ok {
 			return nil, fmt.Errorf("%w: untrusted issuer %q", ErrInvalidJWT, c.Issuer)
