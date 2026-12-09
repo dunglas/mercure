@@ -484,7 +484,6 @@ func (h *Hub) registerSubscriber(ctx context.Context, w http.ResponseWriter, r *
 
 //nolint:gochecknoglobals
 var (
-	headerConnection   = []string{"keep-alive"}
 	headerContentType  = []string{"text/event-stream"}
 	headerCacheControl = []string{"private, no-cache, no-store, must-revalidate, max-age=0"}
 	headerPragma       = []string{"no-cache"}
@@ -502,7 +501,7 @@ var (
 	headerIncremental = []string{"?1"}
 )
 
-// sendHeaders sends correct HTTP headers to create a keep-alive connection.
+// sendHeaders sends the event-stream header fields and flushes them.
 // It returns false if the write failed.
 func (h *Hub) sendHeaders(ctx context.Context, w http.ResponseWriter, s *LocalSubscriber) bool {
 	header := w.Header()
@@ -532,9 +531,7 @@ func (h *Hub) sendHeaders(ctx context.Context, w http.ResponseWriter, s *LocalSu
 }
 
 func setEventStreamHeaders(header http.Header) {
-	// Keep alive, useful only for HTTP 1 clients https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Keep-Alive
-	header["Connection"] = headerConnection
-
+	// No Connection field: HTTP/1.1 keeps connections alive by default, and HTTP/3 clients reject it.
 	header["Content-Type"] = headerContentType
 
 	// Disable cache, even for old browsers and proxies
