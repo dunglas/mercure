@@ -40,15 +40,15 @@ A shared transport connects the nodes. After a node fails, clients reconnect to 
 
 [Start with Mercure Cloud](https://mercure.rocks/pricing).
 
-### Self-hosted Mercure (multi-node, on your infrastructure)
+### Mercure Enterprise (multi-node, on your infrastructure)
 
 **Mercure Enterprise brings clustering and maintainer support to your own servers.** Run it on Kubernetes, VMs, or bare metal, with Redis/Valkey, PostgreSQL, Kafka, or Pulsar as the shared backend. You choose where your data lives and how long to retain it.
 
-Prefer us to operate it too? The **Managed On-Premise** option adds deployment, monitoring, and managed updates on your infrastructure. [Compare Self-Hosted plans](https://mercure.rocks/pricing) or [contact us](mailto:contact@mercure.rocks).
+Prefer us to operate it too? The **Managed On-Premise** option adds deployment, monitoring, and managed updates on your infrastructure. [Compare Enterprise plans](https://mercure.rocks/pricing) or [contact us](mailto:contact@mercure.rocks).
 
 The licensed Docker image is `ghcr.io/dunglas/mercure-saas/mercure-saas:1.0`. After obtaining registry access and a license, use it in place of `dunglas/mercure`, set `MERCURE_LICENSE`, and configure a shared transport below. See [Kubernetes deployment](../deployment/kubernetes.md#multi-node-and-self-hosted) for Helm values.
 
-## Self-hosted transports
+## Enterprise transports
 
 The following modules are included in **[Mercure Enterprise](https://mercure.rocks/pricing)**. Add one transport block to your existing `mercure` configuration, keeping its issuer and authorization settings.
 
@@ -142,7 +142,7 @@ Use the same topic and a unique `subscription_name` per hub instance. The subscr
 
 Pulsar supports history replay. It assigns the event IDs, so publisher-supplied custom IDs are not preserved. The cluster-wide subscription API is not supported.
 
-## Picking a Mercure self-hosted transport
+## Picking a Mercure Enterprise transport
 
 | Need                                            | Transport                |
 | ----------------------------------------------- | ------------------------ |
@@ -162,7 +162,7 @@ The transport interface is small and public. If you need a custom backend, imple
 
 ## License keys
 
-Set `MERCURE_LICENSE` to the key supplied with your [Self-Hosted plan](https://mercure.rocks/pricing). Inject it through your deployment's secret store alongside the publisher and subscriber keys:
+Set `MERCURE_LICENSE` to the key supplied with your [Enterprise plan](https://mercure.rocks/pricing). Inject it through your deployment's secret store alongside the publisher and subscriber keys:
 
 ```console
 export MERCURE_LICENSE='<your license key>'
@@ -181,7 +181,7 @@ Update the hub URL, token audience, issuer configuration, CORS origins, and cook
 
 With Mercure, you choose how to pay for real-time delivery: managed Cloud, a supported Enterprise deployment on your infrastructure, or the free open-source hub. You can move between those options without adopting a new client SDK.
 
-Evaluating **Pusher / Ably / Firebase / Supabase Realtime**? Mercure keeps your real-time delivery independent of your application database and gives you both managed and on-premises options. For large deployments, [Self-Hosted plans](https://mercure.rocks/pricing) let you size your own infrastructure; for teams that want to avoid operations, [Cloud plans](https://mercure.rocks/pricing) include hosting. See the [FAQ comparison](../reference/faq.md#whats-the-difference-between-mercure-and-pusher--ably--firebase--supabase-realtime).
+Evaluating **Pusher / Ably / Firebase / Supabase Realtime**? Mercure keeps your real-time delivery independent of your application database and gives you both managed and on-premises options. For large deployments, [Enterprise plans](https://mercure.rocks/pricing) let you size your own infrastructure; for teams that want to avoid operations, [Cloud plans](https://mercure.rocks/pricing) include hosting. See the [FAQ comparison](../reference/faq.md#whats-the-difference-between-mercure-and-pusher--ably--firebase--supabase-realtime).
 
 ## Mercure support channels
 

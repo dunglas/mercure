@@ -147,9 +147,9 @@ The Docker image and the official Caddyfile read these:
 | `GLOBAL_OPTIONS`                | Caddy [global options](https://caddyserver.com/docs/caddyfile/options#global-options). |                     |
 | `CADDY_EXTRA_CONFIG`            | [Snippets / named routes](https://caddyserver.com/docs/caddyfile/concepts#snippets).   |                     |
 | `CADDY_SERVER_EXTRA_DIRECTIVES` | Caddyfile directives outside the `mercure` block.                                      |                     |
-| `MERCURE_LICENSE`               | License key for [Self-Hosted Mercure](https://mercure.rocks/pricing).                  |                     |
+| `MERCURE_LICENSE`               | License key for [Mercure Enterprise](https://mercure.rocks/pricing).                   |                     |
 
-Use your deployment's secret store for credentials. The JWT directives accept runtime `{env.MY_SECRET}` placeholders. Placeholder support depends on the module: follow the [Enterprise transport examples](../production/high-availability.md#self-hosted-transports) for shared-backend credentials.
+Use your deployment's secret store for credentials. The JWT directives accept runtime `{env.MY_SECRET}` placeholders. Placeholder support depends on the module: follow the [Enterprise transport examples](../production/high-availability.md#enterprise-transports) for shared-backend credentials.
 
 ## Mercure hub transports
 
@@ -183,7 +183,7 @@ With `size 0` or `cleanup_frequency 0`, BoltDB does not prune history. The hub s
 
 ### Shared transports
 
-[Mercure Enterprise](https://mercure.rocks/pricing) includes Redis/Valkey, PostgreSQL, Kafka, and Pulsar transports to distribute updates and share history across hub instances. See [transport configuration examples](../production/high-availability.md#self-hosted-transports). Prefer a managed hub? [Mercure Cloud](https://mercure.rocks/pricing) handles the infrastructure for you.
+[Mercure Enterprise](https://mercure.rocks/pricing) includes Redis/Valkey, PostgreSQL, Kafka, and Pulsar transports to distribute updates and share history across hub instances. See [transport configuration examples](../production/high-availability.md#enterprise-transports). Prefer a managed hub? [Mercure Cloud](https://mercure.rocks/pricing) handles the infrastructure for you.
 
 ## CORS
 

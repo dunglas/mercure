@@ -106,4 +106,4 @@ The examples assume `publicJwk` and `privateJwk` have been obtained through your
 
 Encryption hides content; authorization controls who connects. You still need [the JWT layer](authorization.md) on top: to keep unauthorized clients off the hub, and to gate `private` updates so the hub knows who to deliver them to even when it can't read them.
 
-For full data residency and operator control without the encryption overhead, [Self-Hosted Mercure](https://mercure.rocks/pricing) runs the same hub on your own infrastructure with no third party in the path.
+For full data residency and operator control without the encryption overhead, [Mercure Enterprise](https://mercure.rocks/pricing) runs the same hub on your own infrastructure with no third party in the path.

@@ -21,7 +21,7 @@ WebSockets remain useful when an application needs frequent, bidirectional messa
 - **Evaluating Firebase or Supabase Realtime?** Mercure adds live updates to the stack you already use. You don't need to move application data into a new database service to send notifications, stream AI output, or update a dashboard.
 - **Want control over infrastructure and cost?** The free open-source hub has no licensed connection or publish-rate cap. Enterprise adds shared transports and direct support for clusters on your own servers. Capacity still depends on hardware and configuration.
 
-**[Choose Mercure Cloud](https://mercure.rocks/pricing) for managed hosting, or [Self-Hosted Enterprise](https://mercure.rocks/pricing) for control over your deployment.** Both speak the same protocol as the open-source hub.
+**[Choose Mercure Cloud](https://mercure.rocks/pricing) for managed hosting, or [Mercure Enterprise](https://mercure.rocks/pricing) for control over your deployment.** Both speak the same protocol as the open-source hub.
 
 ## What's the difference between Mercure and WebSub?
 
@@ -113,5 +113,5 @@ With a history-enabled transport, clients can request retained events with `last
 - [GitHub Discussions](https://github.com/dunglas/mercure/discussions) for community questions.
 - [Stack Overflow `mercure` tag](https://stackoverflow.com/questions/tagged/mercure).
 - `#mercure` channel on the [Symfony Slack](https://symfony.com/slack).
-- Cloud and Self-Hosted: [contact@mercure.rocks](mailto:contact@mercure.rocks). Self-Hosted Business / Corporate / Elite tiers include direct email or 24/7 support.
+- Cloud and Enterprise: [contact@mercure.rocks](mailto:contact@mercure.rocks). Enterprise Business / Corporate / Elite tiers include direct email or 24/7 support.
 - [Les-Tilleuls.coop](https://les-tilleuls.coop/en/contact) provides commercial support and [official training](https://les-tilleuls.coop/en/masterclass/trainings/introduction-to-mercure) (English and French).

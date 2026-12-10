@@ -50,7 +50,7 @@ See the [FAQ](reference/faq.md) for more.
 
 **Mercure Cloud: build your app, leave the hub to us.** Managed hosting includes automatic HTTPS and custom domains, with high availability on Pro plans and above. [Choose a Cloud plan](https://mercure.rocks/pricing).
 
-**Mercure Enterprise: your infrastructure, backed by the maintainers.** Run a cluster on your own servers with Redis/Valkey, PostgreSQL, Kafka, or Pulsar. Keep control of your data and get direct support. With the Managed On-Premise option, we also deploy, monitor, and update the hub for you. [Explore Self-Hosted plans](https://mercure.rocks/pricing).
+**Mercure Enterprise: your infrastructure, backed by the maintainers.** Run a cluster on your own servers with Redis/Valkey, PostgreSQL, Kafka, or Pulsar. Keep control of your data and get direct support. With the Managed On-Premise option, we also deploy, monitor, and update the hub for you. [Explore Enterprise plans](https://mercure.rocks/pricing).
 
 ### The free version is a production version
 

@@ -90,9 +90,9 @@ If a missing update would invalidate later patches, stop applying events when th
 
 The transport determines whether updates are retained. BoltDB stores history on disk; `transport local` has no replay history. BoltDB keeps the last 10,000 updates by default; `size 0` removes the limit, so monitor disk use with it.
 
-**Want us to manage the hub and its history? [Choose Mercure Cloud](https://mercure.rocks/pricing).** For shared history across your own hub instances, [Mercure Enterprise](../production/high-availability.md#self-hosted-transports) includes PostgreSQL, Kafka, Redis/Valkey, and Pulsar transports.
+**Want us to manage the hub and its history? [Choose Mercure Cloud](https://mercure.rocks/pricing).** For shared history across your own hub instances, [Mercure Enterprise](../production/high-availability.md#enterprise-transports) includes PostgreSQL, Kafka, Redis/Valkey, and Pulsar transports.
 
-PostgreSQL keeps history in SQL tables alongside your application infrastructure. Kafka uses your broker's retention policy for replay across hub nodes. Choose an [Enterprise transport](../production/high-availability.md#picking-a-mercure-self-hosted-transport) to match the storage you already operate, or [talk to us about a Self-Hosted plan](https://mercure.rocks/pricing).
+PostgreSQL keeps history in SQL tables alongside your application infrastructure. Kafka uses your broker's retention policy for replay across hub nodes. Choose an [Enterprise transport](../production/high-availability.md#picking-a-mercure-enterprise-transport) to match the storage you already operate, or [talk to us about an Enterprise plan](https://mercure.rocks/pricing).
 
 An update with [alternate topics](topics-and-matchers.md#alternate-topics) uses one BoltDB history record containing all its topics. Replay checks those topics against the subscriber's matchers.
 

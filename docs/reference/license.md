@@ -1,6 +1,6 @@
 ---
 title: "Mercure.rocks hub license: AGPL-3.0 and commercial options"
-description: "Licensing for the Mercure protocol (open) and the Mercure.rocks Hub (AGPL-3.0), plus commercial Self-Hosted licensing options."
+description: "Licensing for the Mercure protocol (open) and the Mercure.rocks Hub (AGPL-3.0), plus commercial Enterprise licensing options."
 ---
 
 # Mercure license
@@ -42,7 +42,7 @@ Hub products and transports need full AGPL compliance or a [commercial license](
 
 ## Commercial licenses
 
-**[Mercure Enterprise, available through Self-Hosted plans](https://mercure.rocks/pricing), includes a commercial license, multi-node transports, and direct support.** Run the hub on your infrastructure with Redis/Valkey, PostgreSQL, Kafka, or Pulsar. [Compare plans](https://mercure.rocks/pricing) for current prices and support terms.
+**[Mercure Enterprise](https://mercure.rocks/pricing) includes a commercial license, multi-node transports, and direct support.** Run the hub on your infrastructure with Redis/Valkey, PostgreSQL, Kafka, or Pulsar. [Compare plans](https://mercure.rocks/pricing) for current prices and support terms.
 
 For custom licensing, contact [contact@mercure.rocks](mailto:contact@mercure.rocks). Your legal team can review the commercial terms before purchase.
 
