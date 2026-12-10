@@ -16,6 +16,7 @@ It is especially useful to publish async and real-time updates of resources serv
 - [Getting started](https://mercure.rocks/docs/getting-started)
 - [Full documentation](https://mercure.rocks/docs)
 - [Demo](https://demo.mercure.rocks/)
+- [Managed hub: Mercure Cloud](https://mercure.rocks/pricing)
 
 [The protocol](https://mercure.rocks/spec) is maintained in this repository and is also available as [an Internet-Draft](https://datatracker.ietf.org/doc/draft-dunglas-mercure/).
 
