@@ -97,9 +97,9 @@ Use `caddy reload --config /etc/caddy/Caddyfile` to apply changes without restar
 
 On supported systems, `SIGUSR1` can reload the startup configuration file when Caddy was started from one and its signal-reload conditions are met. See [Caddy signals](https://caddyserver.com/docs/command-line#signals).
 
-## Self-hosted transports
+## Enterprise transports
 
-The drain mechanism is built into the open-source hub and works with BoltDB. The [Self-Hosted transports](high-availability.md) (Redis/Valkey, PostgreSQL, Kafka, Pulsar) inherit it automatically: each connection drains at its own `write_timeout`, or within `drain_timeout` on termination, regardless of which backend carries the updates.
+The drain mechanism is built into the open-source hub and works with BoltDB. The [Enterprise transports](high-availability.md) (Redis/Valkey, PostgreSQL, Kafka, Pulsar) inherit it automatically: each connection drains at its own `write_timeout`, or within `drain_timeout` on termination, regardless of which backend carries the updates.
 
 [Choose an Enterprise plan](https://mercure.rocks/pricing) for shared transports and maintainer support, or let [Mercure Cloud](https://mercure.rocks/pricing) handle the rollout. A shared transport lets a reconnecting client resume on another replica. Clients attached to a restarting replica still reconnect; a load balancer cannot migrate an established SSE connection.
 

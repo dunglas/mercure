@@ -32,7 +32,7 @@ Keep these values aligned with `write_timeout` when changing the deployment.
 
 ## Production Helm values for the Mercure hub
 
-Save the following as `values.yaml`. Use one replica for persistent BoltDB. Multiple replicas serving the same topics require an [Enterprise shared transport](../production/high-availability.md#self-hosted-transports).
+Save the following as `values.yaml`. Use one replica for persistent BoltDB. Multiple replicas serving the same topics require an [Enterprise shared transport](../production/high-availability.md#enterprise-transports).
 
 ```yaml
 replicaCount: 1
@@ -263,9 +263,9 @@ extraDirectives: |
   }
 ```
 
-[Obtain a Self-Hosted license](https://mercure.rocks/pricing) and registry access, then configure `imagePullSecrets` for GHCR. Add the [Redis/Valkey storage settings below](#storing-the-redis-or-valkey-password-securely) to these values. `address caddy-storage-redis.alt` reuses that connection for the Mercure transport. Configure persistence on the shared backend; the hub pods no longer need BoltDB volumes.
+[Obtain an Enterprise license](https://mercure.rocks/pricing) and registry access, then configure `imagePullSecrets` for GHCR. Add the [Redis/Valkey storage settings below](#storing-the-redis-or-valkey-password-securely) to these values. `address caddy-storage-redis.alt` reuses that connection for the Mercure transport. Configure persistence on the shared backend; the hub pods no longer need BoltDB volumes.
 
-Configure your JWT keys, trusted issuer, public resource identifier, and CORS as in the single-node example. If using `existingSecret`, put the license and transport block in its `license` and `extra-directives` keys instead of the `license` and `extraDirectives` Helm values. See [Enterprise transport configuration](../production/high-availability.md#self-hosted-transports) for PostgreSQL, Kafka, and Pulsar.
+Configure your JWT keys, trusted issuer, public resource identifier, and CORS as in the single-node example. If using `existingSecret`, put the license and transport block in its `license` and `extra-directives` keys instead of the `license` and `extraDirectives` Helm values. See [Enterprise transport configuration](../production/high-availability.md#enterprise-transports) for PostgreSQL, Kafka, and Pulsar.
 
 ## Storing the Redis or Valkey password securely
 
