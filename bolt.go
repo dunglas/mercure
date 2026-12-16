@@ -458,13 +458,19 @@ func (t *BoltTransport) cleanup(bucket *bolt.Bucket, lastID uint64) error {
 
 	removeUntil := lastID - t.size
 
+	// Collect first: deleting while iterating makes the cursor skip keys.
+	var keys [][]byte
+
 	c := bucket.Cursor()
-	// Deleting under the cursor makes Next skip a key, so restart from the oldest one.
-	for k, _ := c.First(); k != nil; k, _ = c.First() {
+	for k, _ := c.First(); k != nil; k, _ = c.Next() {
 		if binary.BigEndian.Uint64(k[:8]) > removeUntil {
 			break
 		}
 
+		keys = append(keys, bytes.Clone(k))
+	}
+
+	for _, k := range keys {
 		if err := bucket.Delete(k); err != nil {
 			return fmt.Errorf("unable to delete value in Bolt DB: %w", err)
 		}
