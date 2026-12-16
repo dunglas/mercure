@@ -209,6 +209,56 @@ func TestBoltTransportPurgeHistory(t *testing.T) {
 	}))
 }
 
+func TestBoltTransportPurgeLargeHistory(t *testing.T) {
+	t.Parallel()
+
+	const (
+		backlog = 50_000
+		size    = 100
+	)
+
+	transport := createBoltTransport(t, size, 1)
+
+	require.NoError(t, transport.db.Update(func(tx *bolt.Tx) error {
+		b, err := tx.CreateBucketIfNotExists([]byte("updates"))
+		if err != nil {
+			return err
+		}
+
+		b.FillPercent = 1
+		value := make([]byte, 400)
+
+		for range backlog {
+			seq, err := b.NextSequence()
+			if err != nil {
+				return err
+			}
+
+			key := binary.BigEndian.AppendUint64(nil, seq)
+			if err := b.Put(append(key, strconv.FormatUint(seq, 10)...), value); err != nil {
+				return err
+			}
+		}
+
+		return nil
+	}))
+
+	require.NoError(t, transport.Dispatch(t.Context(), &Update{
+		ID:     "last",
+		Topics: []string{"https://example.com/foo"},
+	}))
+
+	require.NoError(t, transport.db.View(func(tx *bolt.Tx) error {
+		b := tx.Bucket([]byte("updates"))
+		assert.Equal(t, size, b.Stats().KeyN)
+
+		k, _ := b.Cursor().First()
+		assert.Equal(t, uint64(backlog+1-size+1), binary.BigEndian.Uint64(k[:8]))
+
+		return nil
+	}))
+}
+
 func TestBoltTransportDoNotDispatchUntilListen(t *testing.T) {
 	t.Parallel()
 
