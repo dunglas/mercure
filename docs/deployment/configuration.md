@@ -129,7 +129,7 @@ issuer https://issuer-b.example {
 
 Size the total from memory per subscriber measured under your own load, and keep the per-token limit off when tokens are shared. The source limit counts the client IP resolved by Caddy: the socket peer, or the forwarded address when the peer matches [`trusted_proxies`](https://caddyserver.com/docs/caddyfile/options#trusted-proxies). Behind a reverse proxy, configure `trusted_proxies` or every client shares the proxy's address. IPv4-mapped IPv6 counts as IPv4, and IPv6 is grouped by /64. Clients behind one NAT still share an address, so size the limit for them. For example, `subscription_limits 2000 100 50` permits at most 2,000 streams overall, 100 per token, and 50 per source.
 
-Excess streams get `429 Too Many Requests` with a `Retry-After` of 5 to 10 seconds. Browsers' `EventSource` does not reconnect after a non-200 response, so the application must reopen the stream. Rejections are counted by `mercure_subscriptions_rejected_total{reason="total|token|client"}`. These limits count streams, not TCP connections; keep connection and request-rate limits at the reverse proxy.
+Excess streams get `429 Too Many Requests` with a `Retry-After` of 5 to 10 seconds. Browsers' `EventSource` does not reconnect after a non-200 response, so the application must reopen the stream. Rejections are counted by `mercure_subscriptions_rejected_total{reason="total|token|client|transport"}`; `transport` counts streams a transport refused with `ErrSubscriptionRejected`. These limits count streams, not TCP connections; keep connection and request-rate limits at the reverse proxy.
 
 ## Mercure hub environment variables
 

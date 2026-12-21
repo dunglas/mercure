@@ -2682,6 +2682,7 @@ func TestResponseControllerInterrupted(t *testing.T) {
 // refusingTransport records dispatched updates and removed subscribers and
 // refuses to register subscribers, to exercise the registration-failure path.
 type refusingTransport struct {
+	err        error
 	dispatched []*Update
 	removed    []*LocalSubscriber
 }
@@ -2693,6 +2694,10 @@ func (t *refusingTransport) Dispatch(_ context.Context, u *Update) error {
 }
 
 func (t *refusingTransport) AddSubscriber(context.Context, *LocalSubscriber) error {
+	if t.err != nil {
+		return t.err
+	}
+
 	return ErrClosedTransport
 }
 
@@ -2725,6 +2730,29 @@ func TestNoSubscriptionEventWhenRegistrationFails(t *testing.T) {
 
 	assert.Equal(t, http.StatusServiceUnavailable, resp.StatusCode)
 	assert.Empty(t, transport.dispatched)
+}
+
+// A transport refusing a subscriber on purpose gets the same answer as the hub's own limits.
+func TestSubscribeRejectedByTransport(t *testing.T) {
+	t.Parallel()
+
+	transport := &refusingTransport{err: fmt.Errorf("license limit: %w", ErrSubscriptionRejected)}
+	hub := createAnonymousDummy(t, WithTransport(transport))
+
+	req := httptest.NewRequest(http.MethodGet, defaultHubURL+"?match=https://example.com/foo", nil)
+	w := httptest.NewRecorder()
+
+	hub.SubscribeHandler(w, req)
+
+	resp := w.Result()
+
+	t.Cleanup(func() {
+		require.NoError(t, resp.Body.Close())
+	})
+
+	assert.Equal(t, http.StatusTooManyRequests, resp.StatusCode)
+	assert.NotEmpty(t, resp.Header.Get("Retry-After"))
+	assert.Len(t, transport.removed, 1)
 }
 
 // Each matcher becomes the topic of a subscription event matched against every

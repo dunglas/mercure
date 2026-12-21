@@ -65,6 +65,11 @@ type TransportHealthChecker interface {
 // ErrClosedTransport is returned by the Transport's Dispatch and AddSubscriber methods after a call to Close.
 var ErrClosedTransport = errors.New("hub: read/write on closed Transport")
 
+// ErrSubscriptionRejected, wrapped in an error AddSubscriber returns, refuses a
+// subscriber on purpose, such as over a capacity limit: the hub answers 429
+// instead of 503.
+var ErrSubscriptionRejected = errors.New("subscription rejected by the transport")
+
 // TransportError is returned when the Transport's DSN is invalid.
 type TransportError struct {
 	dsn string

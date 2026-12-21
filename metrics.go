@@ -154,7 +154,7 @@ func (m *PrometheusMetrics) UpdatePublished(_ *Update) {
 }
 
 // SubscriptionRejected records a rejected stream using a bounded reason label
-// (total, token, or client), without exposing tokens or client addresses.
+// (total, token, client, or transport), without exposing tokens or client addresses.
 // Custom Metrics implementations may optionally implement this method.
 func (m *PrometheusMetrics) SubscriptionRejected(reason string) {
 	m.subscriptionsRejected.WithLabelValues(reason).Inc()
