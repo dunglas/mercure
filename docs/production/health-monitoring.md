@@ -126,15 +126,31 @@ Set thresholds from your workload and availability targets:
 | Slow dispatch       | Publish (`POST`) request duration p99 exceeds your target; exclude long-lived `GET` subscriptions. |
 | Cert expiry         | Less than 14 days.                                                                                 |
 
-## Mercure Grafana dashboards
+## Mercure Grafana dashboard
 
-A reasonable Grafana panel set:
+The [official Grafana dashboard](https://grafana.com/grafana/dashboards/26283) works with any Prometheus data source. In Grafana 11 or later, open **Dashboards > New > Import** and enter the ID `26283`, or upload [`grafana/mercure.json`](https://github.com/dunglas/mercure/blob/main/grafana/mercure.json).
 
-- **Connections**: `mercure_subscribers_connected` per pod, stacked.
-- **Publish rate**: `rate(mercure_updates_total[1m])`, with publish error responses from HTTP metrics or logs overlaid.
-- **Reconnect rate**: `rate(mercure_subscribers_total[1m])`. Compare spikes with deployment and proxy events.
-- **Transport health**: readiness endpoint state (a synthetic probe writing to a metric).
-- **Latency**: request duration histograms from Caddy.
+![Mercure dashboard in Grafana](https://raw.githubusercontent.com/dunglas/mercure/main/grafana/mercure.png)
+
+It covers:
+
+- **Overview**: instances up and down, connected subscribers, updates published, publish error rate and p99 latency.
+- **Subscribers and updates**: per instance, with new subscriptions per second to spot reconnect storms, and subscriptions rejected by [`subscription_limits`](../deployment/configuration.md#concurrent-subscription-limits).
+- **HTTP**: publish responses by status code, publish latency, and refused subscribe requests. This row needs Caddy's `metrics` global option. If the panels are empty, try another **Handler**: a directive running right before `mercure`, such as `request_body`, can replace the label Caddy gives hub requests.
+- **Resources**: CPU, memory, network, and file descriptors.
+- **By hub name**: subscribers and updates per hub, with Mercure 1.1.6 and later.
+
+Subscriber counts are open connections, not unique users: a user with three tabs open usually counts as three.
+
+With the [Helm chart](../deployment/kubernetes.md), set these values to collect every metric the dashboard uses through the Prometheus Operator:
+
+```yaml
+globalOptions: metrics
+metrics:
+  enabled: true
+  serviceMonitor:
+    enabled: true
+```
 
 ## Application-level Mercure health canaries
 
