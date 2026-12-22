@@ -9,6 +9,7 @@ metadata:
 spec:
   selector:
     matchLabels:
+      {{- include "mercure.selectorLabels" . | nindent 6 }}
       app.kubernetes.io/component: metrics
   endpoints:
     - port: metrics
