@@ -189,6 +189,12 @@ func (h *Hub) reserveSubscription(w http.ResponseWriter, r *http.Request, claims
 		return permit
 	}
 
+	h.rejectSubscription(w, reason)
+
+	return nil
+}
+
+func (h *Hub) rejectSubscription(w http.ResponseWriter, reason string) {
 	if metrics, ok := h.metrics.(interface{ SubscriptionRejected(reason string) }); ok {
 		metrics.SubscriptionRejected(reason)
 	}
@@ -196,6 +202,4 @@ func (h *Hub) reserveSubscription(w http.ResponseWriter, r *http.Request, claims
 	// Jitter spreads retries from clients rejected together.
 	w.Header().Set("Retry-After", strconv.Itoa(5+rand.IntN(6))) //nolint:gosec
 	http.Error(w, http.StatusText(http.StatusTooManyRequests), http.StatusTooManyRequests)
-
-	return nil
 }

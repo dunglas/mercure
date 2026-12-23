@@ -436,10 +436,19 @@ func (h *Hub) registerSubscriber(ctx context.Context, w http.ResponseWriter, r *
 	addCtx := context.WithoutCancel(ctx)
 
 	if err := h.transport.AddSubscriber(addCtx, s); err != nil {
-		http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
+		switch {
+		case errors.Is(err, ErrSubscriptionRejected):
+			h.rejectSubscription(w, "transport")
 
-		if h.logger.Enabled(ctx, slog.LevelError) {
-			h.logger.LogAttrs(ctx, slog.LevelError, "Unable to add subscriber", slog.Any("error", err))
+			if h.logger.Enabled(ctx, slog.LevelWarn) {
+				h.logger.LogAttrs(ctx, slog.LevelWarn, "Subscriber rejected by the transport", slog.Any("error", err))
+			}
+		default:
+			http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
+
+			if h.logger.Enabled(ctx, slog.LevelError) {
+				h.logger.LogAttrs(ctx, slog.LevelError, "Unable to add subscriber", slog.Any("error", err))
+			}
 		}
 
 		// Not shutdown(): no active:true was sent, so no active:false must follow.
