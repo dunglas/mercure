@@ -2,6 +2,33 @@ apiVersion: v1
 entries:
   mercure:
   - apiVersion: v2
+    appVersion: v1.1.10
+    created: "2026-12-23T17:13:37.107623777Z"
+    description: A Helm chart to install a Mercure Hub in a Kubernetes cluster. Mercure
+      is a protocol to push data updates to web browsers and other HTTP clients in
+      a convenient, fast, reliable and battery-efficient way.
+    digest: 4fb5e031420b4a90699b034e57649bb6300d78b7ed93833c880caa946d31c174
+    home: https://mercure.rocks
+    icon: https://mercure.rocks/static/logo.svg
+    keywords:
+    - mercure
+    - hub
+    - push
+    - streaming-api
+    - async-api
+    kubeVersion: '>=1.23.0-0'
+    maintainers:
+    - email: kevin@dunglas.dev
+      name: dunglas
+      url: https://dunglas.dev
+    name: mercure
+    sources:
+    - https://github.com/dunglas/mercure
+    type: application
+    urls:
+    - https://github.com/dunglas/mercure/releases/download/v1.1.10/mercure-1.1.10.tgz
+    version: 1.1.10
+  - apiVersion: v2
     appVersion: v1.1.9
     created: "2026-12-16T12:55:05.711981616Z"
     description: A Helm chart to install a Mercure Hub in a Kubernetes cluster. Mercure
@@ -2074,4 +2101,4 @@ entries:
     urls:
     - https://github.com/dunglas/mercure/releases/download/helm-chart-0.11.3/mercure-0.11.3.tgz
     version: 0.11.3
-generated: "2026-12-16T12:55:05.712160966Z"
+generated: "2026-12-23T17:13:37.107771973Z"
