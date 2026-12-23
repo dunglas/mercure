@@ -185,7 +185,7 @@ func TestURLPatternCacheBoundedByWeight(t *testing.T) {
 	require.NoError(t, err)
 
 	for i := range 20 {
-		pattern := "/" + strconv.Itoa(i) + strings.Repeat("/*", 300)
+		pattern := "/" + strconv.Itoa(i) + strings.Repeat("/a", 300)
 		require.NoError(t, tms.validatePattern(urlPatternMatcher(pattern)))
 	}
 
